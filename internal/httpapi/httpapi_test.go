@@ -239,4 +239,11 @@ func TestAppRoutes(t *testing.T) {
 	if w := do(h, "GET", "/api/nope", ""); w.Code != 404 {
 		t.Errorf("unknown API route: %d", w.Code)
 	}
+	w := do(h, "GET", "/", "")
+	if tag := w.Header().Get("ETag"); tag == "" || w.Header().Get("Cache-Control") != "no-cache" {
+		t.Fatalf("index: etag %q, cache-control %q", tag, w.Header().Get("Cache-Control"))
+	}
+	if w := do(h, "GET", "/", "", "If-None-Match", w.Header().Get("ETag")); w.Code != 304 {
+		t.Errorf("revalidating the app: %d", w.Code)
+	}
 }

@@ -182,3 +182,14 @@ func TestNSFWIsSplitOff(t *testing.T) {
 		t.Errorf("%d albums from an old snapshot", n)
 	}
 }
+
+func TestFailedSyncIsRetriedSooner(t *testing.T) {
+	for failures, want := range map[int]time.Duration{1: 15 * time.Second, 2: 30 * time.Second, 4: 2 * time.Minute, 6: 8 * time.Minute, 7: 10 * time.Minute, 99: 10 * time.Minute} {
+		if got := retryIn(failures, 10*time.Minute); got != want {
+			t.Errorf("after %d failures: %v, want %v", failures, got, want)
+		}
+	}
+	if got := retryIn(1, 5*time.Second); got != 5*time.Second {
+		t.Errorf("a short interval is not waited out: %v", got)
+	}
+}

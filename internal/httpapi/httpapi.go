@@ -2,6 +2,9 @@
 package httpapi
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +14,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/AaronCheng1996/sendmemes-web/internal/account"
@@ -28,6 +32,8 @@ type Server struct {
 	Feed     *library.Feed
 	NSFWFeed *library.Feed
 	App      fs.FS // the built web app
+
+	appFiles sync.Map // name -> appFile
 }
 
 // contentPolicy allows nothing from anywhere else. Vue sets styles inline, and
@@ -340,7 +346,7 @@ func (s *Server) app(w http.ResponseWriter, r *http.Request) {
 	} else {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
-	body, err := fs.ReadFile(s.App, name)
+	body, tag, err := s.appFile(name)
 	if err != nil {
 		http.Error(w, "The web app has not been built yet. Run: cd web && npm install && npm run build", http.StatusServiceUnavailable)
 		return
@@ -348,7 +354,33 @@ func (s *Server) app(w http.ResponseWriter, r *http.Request) {
 	if strings.HasSuffix(name, ".webmanifest") {
 		w.Header().Set("Content-Type", "application/manifest+json")
 	}
-	http.ServeContent(w, r, name, time.Time{}, strings.NewReader(string(body)))
+	// The ETag lets a phone revalidate index.html and sw.js, which are never
+	// cached for good, with a 304 instead of fetching them again.
+	w.Header().Set("ETag", tag)
+	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(body))
+}
+
+// appFile reads a file of the built app, with an ETag made from its content.
+// The app is embedded and never changes while the server runs, so both are
+// worked out once.
+func (s *Server) appFile(name string) ([]byte, string, error) {
+	if f, ok := s.appFiles.Load(name); ok {
+		f := f.(appFile)
+		return f.body, f.tag, nil
+	}
+	body, err := fs.ReadFile(s.App, name)
+	if err != nil {
+		return nil, "", err
+	}
+	sum := sha256.Sum256(body)
+	f := appFile{body, `"` + hex.EncodeToString(sum[:8]) + `"`}
+	s.appFiles.Store(name, f)
+	return f.body, f.tag, nil
+}
+
+type appFile struct {
+	body []byte
+	tag  string
 }
 
 // --- helpers --------------------------------------------------------------------

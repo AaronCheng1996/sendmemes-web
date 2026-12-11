@@ -33,22 +33,53 @@ func decode(b []byte) (image.Image, error) {
 
 // thumbnail makes a small JPEG for grids: short side 360, and never more than
 // twice as long as wide, since a whole comic strip squeezed into a grid cell
-// is a sliver of noise. Tall images keep their top, where the joke starts.
+// is a sliver of noise.
 func thumbnail(b []byte) ([]byte, error) {
 	img, err := decode(b)
 	if err != nil {
 		return nil, err
 	}
 	turn := orientation(b)
-	r := img.Bounds()
-	if w, h := r.Dx(), r.Dy(); h > 2*w {
-		r.Max.Y = r.Min.Y + 2*w
-	} else if w > 2*h {
-		r.Min.X += (w - 2*h) / 2
-		r.Max.X = r.Min.X + 2*h
-	}
+	r := crop(img.Bounds(), turn)
 	scale := min(1, 360/float64(min(r.Dx(), r.Dy())))
 	return encode(img, r, scale, turn, draw.BiLinear, 78)
+}
+
+// crop picks the part of an image a thumbnail shows: no more than twice as
+// long as wide, from the top of a tall one and the middle of a wide one.
+// Top and middle are as the image is displayed, which for a photo turned by
+// its EXIF orientation is another edge of the stored pixels.
+func crop(r image.Rectangle, turn int) image.Rectangle {
+	w, h := r.Dx(), r.Dy()
+	sideways := turn >= 5 // stored at a right angle to how it is shown
+	dw, dh := w, h
+	if sideways {
+		dw, dh = h, w
+	}
+	switch {
+	case dh > 2*dw: // tall: keep the top, which is where the joke starts
+		keep := 2 * dw
+		switch turn {
+		case 3, 4: // upside down: the top is stored at the bottom
+			r.Min.Y = r.Max.Y - keep
+		case 5, 6: // the top is stored on the left
+			r.Max.X = r.Min.X + keep
+		case 7, 8: // and here on the right
+			r.Min.X = r.Max.X - keep
+		default:
+			r.Max.Y = r.Min.Y + keep
+		}
+	case dw > 2*dh: // wide: keep the middle
+		keep := 2 * dh
+		if sideways {
+			r.Min.Y += (h - keep) / 2
+			r.Max.Y = r.Min.Y + keep
+		} else {
+			r.Min.X += (w - keep) / 2
+			r.Max.X = r.Min.X + keep
+		}
+	}
+	return r
 }
 
 // preview makes a JPEG sized for a phone screen. It declines (nil, nil) when

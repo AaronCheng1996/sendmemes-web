@@ -162,8 +162,13 @@ func (s *Snapshot) Album(id string) *Album {
 	return s.albums[id]
 }
 
-// Media looks a file up by id.
-func (s *Snapshot) Media(id string) *Media { return s.media[id] }
+// Media looks a file up by id. It is safe on a nil snapshot.
+func (s *Snapshot) Media(id string) *Media {
+	if s == nil {
+		return nil
+	}
+	return s.media[id]
+}
 
 // MediaCount is the number of files in the library.
 func (s *Snapshot) MediaCount() int { return len(s.media) }
@@ -293,18 +298,33 @@ func (s *Store) LastError() string {
 	return ""
 }
 
-// Run syncs now and then every interval until ctx ends.
+// Run syncs now and then every interval until ctx ends. A sync that fails is
+// tried again sooner, so a source that was still starting up (the bot, when
+// both come up together) is not left unread for a whole interval.
 func (s *Store) Run(ctx context.Context, interval time.Duration) {
+	failures := 0
 	for {
+		wait := interval
 		if err := s.Sync(ctx); err != nil && ctx.Err() == nil {
-			slog.Error("library sync failed", "err", err)
+			failures++
+			wait = retryIn(failures, interval)
+			slog.Error("library sync failed", "err", err, "retry_in", wait)
+		} else {
+			failures = 0
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(interval):
+		case <-time.After(wait):
 		}
 	}
+}
+
+// retryIn is how long to wait after the nth failure in a row: 15s, doubling,
+// but never longer than the ordinary interval.
+func retryIn(failures int, interval time.Duration) time.Duration {
+	wait := 15 * time.Second << min(failures-1, 10)
+	return min(wait, interval)
 }
 
 // Sync refreshes the snapshot from the source.
