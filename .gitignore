@@ -1,0 +1,12 @@
+# Local settings, cache and sample content
+.env
+/data/
+/demo-media/
+
+# Build output
+/sendmemes-web
+*.exe
+node_modules/
+web/dist/*
+!web/dist/.gitkeep
+*.tsbuildinfo

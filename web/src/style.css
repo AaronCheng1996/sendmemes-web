@@ -1,0 +1,316 @@
+/* Tokens. Components use these and never a literal size or color. */
+:root {
+  --bg: #0f0f10;
+  --surface: #1a1a1c;
+  --surface-2: #27272a;
+  --placeholder: #1f1f22;
+  --glass: rgba(15, 15, 16, 0.82);
+  --line: rgba(255, 255, 255, 0.09);
+  --line-strong: rgba(255, 255, 255, 0.2);
+  --text: #f5f4f0;
+  --text-soft: #cfcdc6;
+  --muted: #9c9a93;
+  --accent: #ffd43b;
+  --on-accent: #1a1500;
+  --like: #ff4d6d;
+  --danger: #ff7b72;
+  --black: #000;
+  --on-media: #fff;
+  --chip-media: rgba(0, 0, 0, 0.55);
+  --scrim-b: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.75));
+  --scrim-t: linear-gradient(0deg, transparent, rgba(0, 0, 0, 0.6));
+
+  --fs-xs: 0.75rem;
+  --fs-sm: 0.8125rem;
+  --fs-md: 0.9375rem;
+  --fs-lg: 1.125rem;
+  --fs-xl: 1.5rem;
+  --fs-2xl: 2rem;
+
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 40px;
+
+  --r-sm: 8px;
+  --r-md: 14px;
+  --r-pill: 999px;
+
+  --tap: 44px;
+  --bar: 56px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --fast: 0.15s;
+  --med: 0.28s;
+
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  /* Space the navigation takes: along the bottom on phones, on the left on
+     wide screens. */
+  --nav-b: calc(56px + var(--safe-b));
+  --nav-l: 0px;
+
+  color-scheme: dark;
+}
+
+@media (min-width: 900px) {
+  :root {
+    --nav-b: 0px;
+    --nav-l: 208px;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei UI', 'Microsoft JhengHei', system-ui, sans-serif;
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+img,
+video {
+  display: block;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.page {
+  min-height: 100dvh;
+  padding: 0 var(--sp-4) calc(var(--nav-b) + var(--sp-5)) calc(var(--nav-l) + var(--sp-4));
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: calc(var(--bar) + var(--safe-t));
+  margin: 0 calc(-1 * var(--sp-4));
+  padding: var(--safe-t) var(--sp-4) 0;
+  background: var(--glass);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.iconbtn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--tap);
+  height: var(--tap);
+  border-radius: var(--r-pill);
+  transition: background var(--fast);
+}
+
+.iconbtn:hover {
+  background: var(--line);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  min-height: var(--tap);
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  font-weight: 700;
+}
+
+.btn--primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.btn--danger {
+  color: var(--danger);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+}
+
+.field {
+  width: 100%;
+  height: 48px;
+  padding: 0 var(--sp-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  font-size: 1rem; /* smaller makes iOS zoom in on focus */
+}
+
+/* A settings page: titled groups of rows. */
+.group {
+  max-width: 640px;
+  margin-bottom: var(--sp-4);
+  padding: var(--sp-4);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+.group > h2 {
+  margin-bottom: var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.group small,
+.group p {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.group .field {
+  background: var(--bg);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  min-height: var(--tap);
+}
+
+.row b {
+  font-variant-numeric: tabular-nums;
+}
+
+input[type='checkbox'] {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.chips {
+  display: flex;
+  gap: var(--sp-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin: 0 calc(-1 * var(--sp-4));
+  padding: var(--sp-1) var(--sp-4) var(--sp-3);
+}
+
+.chip {
+  flex: none;
+  min-height: 36px;
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.chip--on {
+  background: var(--text);
+  color: var(--bg);
+}
+
+.state {
+  display: grid;
+  justify-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-6) var(--sp-4);
+  text-align: center;
+  color: var(--muted);
+}
+
+.state strong {
+  color: var(--text);
+  font-size: var(--fs-lg);
+}
+
+.skeleton {
+  background: var(--placeholder);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+.spinner {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 3px solid var(--line-strong);
+  border-top-color: var(--accent);
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity var(--fast);
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

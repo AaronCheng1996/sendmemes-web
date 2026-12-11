@@ -1,0 +1,377 @@
+// Package httpapi serves the JSON API, the media and the web app.
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
+	"math/rand/v2"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/AaronCheng1996/sendmemes-web/internal/account"
+	"github.com/AaronCheng1996/sendmemes-web/internal/cache"
+	"github.com/AaronCheng1996/sendmemes-web/internal/library"
+	"github.com/AaronCheng1996/sendmemes-web/internal/media"
+)
+
+// Server holds what the handlers need.
+type Server struct {
+	Accounts *account.Store
+	Store    *library.Store
+	Source   library.Source
+	Media    *media.Service
+	Feed     *library.Feed
+	NSFWFeed *library.Feed
+	App      fs.FS // the built web app
+}
+
+// contentPolicy allows nothing from anywhere else. Vue sets styles inline, and
+// pictures being shared pass through blobs.
+const contentPolicy = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; " +
+	"object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+// Handler builds the router.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	open := mux.HandleFunc
+	user := func(pattern string, h userHandler) { mux.HandleFunc(pattern, s.signedIn(h)) }
+	admin := func(pattern string, h userHandler) { mux.HandleFunc(pattern, s.admin(h)) }
+
+	open("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	open("GET /robots.txt", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "User-agent: *\nDisallow: /\n") })
+	open("GET /api/session", s.session)
+	open("POST /api/login", s.login)
+	open("POST /api/logout", s.logout)
+	open("POST /api/invite", s.invite)
+	open("POST /api/join", s.join)
+
+	user("PATCH /api/me", s.editMe)
+	user("POST /api/me/password", s.changePassword)
+	user("GET /api/saved", s.savedList)
+	user("PUT /api/saved/{id}", s.save)
+	user("DELETE /api/saved/{id}", s.unsave)
+	user("GET /api/feed", s.feed)
+	user("GET /api/albums", s.albums)
+	user("GET /api/albums/random", s.randomAlbum)
+	user("GET /api/albums/{id}", s.album)
+	user("GET /media/{id}/{variant}", s.media)
+
+	admin("GET /api/admin/people", s.people)
+	admin("POST /api/admin/invites", s.makeInvite)
+	admin("DELETE /api/admin/invites/{id}", s.revokeInvite)
+	admin("PATCH /api/admin/users/{id}", s.editUser)
+	admin("DELETE /api/admin/users/{id}", s.deleteUser)
+	admin("POST /api/admin/users/{id}/reset", s.resetPassword)
+	admin("GET /api/admin/status", s.status)
+	admin("POST /api/admin/sync", s.syncNow)
+
+	open("/api/", func(w http.ResponseWriter, _ *http.Request) { fail(w, http.StatusNotFound, "not found") })
+	open("/", s.app)
+
+	// Other sites must not be able to make a visitor's browser act here.
+	guarded := http.NewCrossOriginProtection().Handler(mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("X-Robots-Tag", "noindex")
+		w.Header().Set("Content-Security-Policy", contentPolicy)
+		guarded.ServeHTTP(w, r)
+	})
+}
+
+// --- who sees what ------------------------------------------------------------
+
+// room is the half of the library a page shows: the ordinary albums, or the
+// NSFW ones. The two are never mixed.
+type room struct {
+	snap *library.Snapshot
+	feed *library.Feed
+}
+
+// room picks the room asked for, or answers that there is no such thing if it
+// is not for this user.
+func (s *Server) room(w http.ResponseWriter, r *http.Request, u account.User) (room, bool) {
+	snap := s.Store.Snapshot()
+	switch name := r.URL.Query().Get("room"); {
+	case name == "":
+		return room{snap.Safe(), s.Feed}, true
+	case name == "nsfw" && u.SeesNSFW():
+		return room{snap.NSFW(), s.NSFWFeed}, true
+	}
+	fail(w, http.StatusNotFound, "not found")
+	return room{}, false
+}
+
+// visible lists every part of the library u may see. All lookups by id go
+// through it.
+func (s *Server) visible(u account.User) []*library.Snapshot {
+	snap := s.Store.Snapshot()
+	if u.SeesNSFW() {
+		return []*library.Snapshot{snap.Safe(), snap.NSFW()}
+	}
+	return []*library.Snapshot{snap.Safe()}
+}
+
+func (s *Server) findAlbum(u account.User, id string) (*library.Snapshot, *library.Album) {
+	for _, snap := range s.visible(u) {
+		if a := snap.Album(id); a != nil {
+			return snap, a
+		}
+	}
+	return nil, nil
+}
+
+func (s *Server) findMedia(u account.User, id string) (*library.Snapshot, *library.Media) {
+	for _, snap := range s.visible(u) {
+		if m := snap.Media(id); m != nil {
+			return snap, m
+		}
+	}
+	return nil, nil
+}
+
+// --- JSON -------------------------------------------------------------------
+
+type mediaJSON struct {
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	Size      int64  `json:"size"`
+	Version   string `json:"v"`
+	AlbumID   string `json:"album_id"`
+	AlbumName string `json:"album_name"`
+}
+
+type albumJSON struct {
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	Folder    string     `json:"folder"`
+	Mode      string     `json:"mode"`
+	Count     int        `json:"count"`
+	Likes     int        `json:"likes"`
+	NSFW      bool       `json:"nsfw"`
+	UpdatedAt time.Time  `json:"updated_at"`
+	Cover     *mediaJSON `json:"cover"`
+}
+
+func toMedia(snap *library.Snapshot, m *library.Media) mediaJSON {
+	out := mediaJSON{ID: m.ID, Kind: m.Kind, Name: m.Name, Size: m.Size, Version: m.Version, AlbumID: m.AlbumID}
+	if a := snap.Album(m.AlbumID); a != nil {
+		out.AlbumName = a.Name
+	}
+	return out
+}
+
+func toAlbum(snap *library.Snapshot, a *library.Album) albumJSON {
+	out := albumJSON{ID: a.ID, Name: a.Name, Folder: a.Folder(), Mode: a.Mode, Count: len(a.Media), Likes: a.Likes, NSFW: a.NSFW, UpdatedAt: a.UpdatedAt}
+	if m := snap.Media(a.CoverID); m != nil {
+		c := toMedia(snap, m)
+		out.Cover = &c
+	}
+	return out
+}
+
+func toMediaList(snap *library.Snapshot, list []*library.Media) []mediaJSON {
+	out := make([]mediaJSON, 0, len(list))
+	for _, m := range list {
+		out = append(out, toMedia(snap, m))
+	}
+	return out
+}
+
+func (s *Server) feed(w http.ResponseWriter, r *http.Request, u account.User) {
+	rm, ok := s.room(w, r, u)
+	if !ok {
+		return
+	}
+	p := rm.feed.Page(rm.snap, r.URL.Query().Get("cursor"), intParam(r, "limit", 12, 200))
+	reply(w, map[string]any{"date": p.Date, "daily": p.Daily, "items": toMediaList(rm.snap, p.Items), "next": p.Next})
+}
+
+func (s *Server) albums(w http.ResponseWriter, r *http.Request, u account.User) {
+	rm, ok := s.room(w, r, u)
+	if !ok {
+		return
+	}
+	q, snap := r.URL.Query(), rm.snap
+	found := snap.Find(q.Get("q"), q.Get("folder"), q.Get("sort"))
+	offset := min(intParam(r, "offset", 0, 1<<30), len(found))
+	limit := max(1, intParam(r, "limit", 40, 200))
+
+	items := make([]albumJSON, 0, limit)
+	for _, a := range found[offset:min(offset+limit, len(found))] {
+		items = append(items, toAlbum(snap, a))
+	}
+	out := map[string]any{"items": items, "total": len(found)}
+	if offset == 0 {
+		out["folders"] = snap.Folders()
+	}
+	reply(w, out)
+}
+
+func (s *Server) album(w http.ResponseWriter, r *http.Request, u account.User) {
+	snap, a := s.findAlbum(u, r.PathValue("id"))
+	if a == nil {
+		fail(w, http.StatusNotFound, "album not found")
+		return
+	}
+	list := make([]mediaJSON, 0, len(a.Media))
+	for i := range a.Media {
+		list = append(list, toMedia(snap, &a.Media[i]))
+	}
+	reply(w, struct {
+		albumJSON
+		Media []mediaJSON `json:"media"`
+	}{toAlbum(snap, a), list})
+}
+
+func (s *Server) randomAlbum(w http.ResponseWriter, r *http.Request, u account.User) {
+	rm, ok := s.room(w, r, u)
+	if !ok {
+		return
+	}
+	albums := rm.snap.Albums
+	if len(albums) == 0 {
+		fail(w, http.StatusNotFound, "the library is empty")
+		return
+	}
+	reply(w, map[string]string{"id": albums[rand.IntN(len(albums))].ID})
+}
+
+func (s *Server) status(w http.ResponseWriter, _ *http.Request, _ account.User) {
+	snap := s.Store.Snapshot()
+	reply(w, map[string]any{
+		"source": s.Source.Name(), "albums": len(snap.Albums), "nsfw_albums": len(snap.NSFW().Albums), "media": snap.MediaCount(),
+		"synced_at": snap.SyncedAt, "sync_error": s.Store.LastError(), "cache": s.Media.Stats(),
+	})
+}
+
+// --- media --------------------------------------------------------------------
+
+func (s *Server) media(w http.ResponseWriter, r *http.Request, u account.User) {
+	_, m := s.findMedia(u, r.PathValue("id"))
+	if m == nil {
+		w.Header().Set("Cache-Control", "no-store")
+		http.NotFound(w, r)
+		return
+	}
+	variant := r.PathValue("variant")
+	h, err := s.Media.Open(r.Context(), *m, variant)
+	if err != nil {
+		s.mediaError(w, r, m, err)
+		return
+	}
+	defer h.Close()
+
+	head := w.Header()
+	if r.URL.Query().Get("v") == m.Version {
+		// The URL names this exact content, so it can be kept for good.
+		head.Set("Cache-Control", "private, max-age=31536000, immutable")
+	} else {
+		head.Set("Cache-Control", "private, no-cache")
+	}
+	head.Set("ETag", strconv.Quote(m.Version+"-"+variant))
+	if variant == media.Orig {
+		head.Set("Content-Type", media.ContentType(m.Name))
+	} // other renditions may be re-encoded, so ServeContent sniffs them
+	http.ServeContent(w, r, "", time.Time{}, h)
+}
+
+func (s *Server) mediaError(w http.ResponseWriter, r *http.Request, m *library.Media, err error) {
+	switch {
+	case r.Context().Err() != nil: // the browser has moved on
+	case errors.Is(err, cache.ErrTooLarge):
+		s.direct(w, r, m)
+	case errors.Is(err, library.ErrNotFound), errors.Is(err, library.ErrNoThumb):
+		w.Header().Set("Cache-Control", "private, max-age=60")
+		http.NotFound(w, r)
+	default:
+		slog.Warn("cannot serve media", "id", m.ID, "name", m.Name, "err", err)
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "upstream error", http.StatusBadGateway)
+	}
+}
+
+func (s *Server) direct(w http.ResponseWriter, r *http.Request, m *library.Media) {
+	st, err := s.Media.Direct(r.Context(), *m, r.Header.Get("Range"))
+	if err != nil {
+		http.Error(w, "upstream error", http.StatusBadGateway)
+		return
+	}
+	defer st.Body.Close()
+	head := w.Header()
+	head.Set("Content-Type", media.ContentType(m.Name))
+	head.Set("Cache-Control", "private, no-store")
+	if st.Size >= 0 {
+		head.Set("Content-Length", strconv.FormatInt(st.Size, 10))
+	}
+	if st.ContentRange != "" {
+		head.Set("Content-Range", st.ContentRange)
+		head.Set("Accept-Ranges", "bytes")
+	}
+	w.WriteHeader(st.Status)
+	if r.Method != http.MethodHead {
+		io.Copy(w, st.Body)
+	}
+}
+
+// --- web app --------------------------------------------------------------------
+
+// app serves the built web app. Any path that is not a file gets index.html,
+// which routes it in the browser.
+func (s *Server) app(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimPrefix(r.URL.Path, "/")
+	info, err := fs.Stat(s.App, name)
+	isFile := err == nil && !info.IsDir()
+	if !isFile && strings.HasPrefix(name, "assets/") {
+		http.NotFound(w, r) // an asset of an older build; not a page
+		return
+	}
+	if !isFile {
+		name = "index.html"
+	}
+	if strings.HasPrefix(name, "assets/") {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
+	body, err := fs.ReadFile(s.App, name)
+	if err != nil {
+		http.Error(w, "The web app has not been built yet. Run: cd web && npm install && npm run build", http.StatusServiceUnavailable)
+		return
+	}
+	if strings.HasSuffix(name, ".webmanifest") {
+		w.Header().Set("Content-Type", "application/manifest+json")
+	}
+	http.ServeContent(w, r, name, time.Time{}, strings.NewReader(string(body)))
+}
+
+// --- helpers --------------------------------------------------------------------
+
+func reply(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		slog.Debug("reply failed", "err", err)
+	}
+}
+
+func fail(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+func intParam(r *http.Request, key string, def, limit int) int {
+	n, err := strconv.Atoi(r.URL.Query().Get(key))
+	if err != nil || n < 0 {
+		return def
+	}
+	return min(n, limit)
+}

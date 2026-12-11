@@ -1,0 +1,7 @@
+.git
+.env
+data
+demo-media
+**/node_modules
+web/dist
+!web/dist/.gitkeep

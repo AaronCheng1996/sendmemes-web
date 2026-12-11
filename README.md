@@ -1,0 +1,98 @@
+# sendmemes-web
+
+A phone-first site for browsing the meme collection that
+[`sendmemes-discord-bot`](https://github.com/AaronCheng1996/sendmemes-discord-bot)
+posts from. Pulled into the bot repo as a git submodule under `web/`. The
+dashboard, [`sendmemes-ui`](https://github.com/AaronCheng1996/sendmemes-ui),
+manages the collection; this is for looking at it.
+
+- **Feed** – today's picks, one per screen; swipe for the next
+- **Albums** – search, sort, folders, a grid or a continuous reader
+- **Accounts** – friends join through an invitation link; each has their own
+  hearts
+- **NSFW apart** – those albums exist only for accounts you allow, and even then
+  in a section of their own
+- **Cache** – files are fetched from pCloud once, then served from local disk
+  under a fixed size limit, and kept by the browser
+
+The plan is in [docs/PLAN.md](docs/PLAN.md) (Chinese).
+
+## Try it
+
+Needs Go 1.26, Node 22, and Python with Pillow for the sample pictures.
+
+```sh
+python scripts/make_demo_media.py          # sample memes, in demo-media/
+cd web && npm install && npm run build && cd ..
+go run ./cmd/server                        # http://127.0.0.1:8095
+```
+
+The log shows a `/join#...` path: open it on the site to create the admin
+account. Settings are in [.env.example](.env.example); a phone on the same
+network can connect with `ADDR=:8095`.
+
+To work on the app with hot reload, leave the server running and use
+`npm run dev` in `web/` (http://localhost:5174).
+
+```sh
+go test ./...
+```
+
+## Running it for real
+
+Use the bot's compose files, which run this next to the bot. It needs two
+things:
+
+1. `VIEWER_API_KEY` in the bot's `.env`: any long random string. The bot hands
+   out its library only to whoever has it, and this site gets the same value.
+2. **HTTPS.** Put a reverse proxy in front before inviting anyone. Passwords
+   would otherwise travel in the clear, and installing to the home screen,
+   sharing pictures and keeping them on the phone all need it. Have the proxy
+   send `X-Forwarded-Proto` and not buffer responses:
+
+   ```nginx
+   location / {
+       proxy_pass http://127.0.0.1:8092;
+       proxy_set_header Host $host;
+       proxy_set_header X-Forwarded-Proto $scheme;
+       proxy_buffering off;
+       proxy_read_timeout 600s;
+   }
+   ```
+
+Then open the `/join#...` path from `docker compose logs web` to create the
+admin account, and invite friends from Settings.
+
+Only this site needs to be reachable from outside; the bot and the dashboard do
+not.
+
+## Accounts and NSFW
+
+- There is no signing up: an admin makes a link, good for one account and seven
+  days. Forgotten passwords are reset the same way.
+- An album is NSFW if it is marked so in the dashboard (Albums → Config), or is
+  in one of `NSFW_FOLDERS`. If the bot cannot say, it counts as NSFW.
+- Seeing them takes permission from an admin **and** the account's own switch.
+  For anyone else they do not exist: not in lists, counts, search, the feed or
+  by address.
+- A change made in the dashboard arrives with the next sync, within
+  `SYNC_INTERVAL`, or at once with Sync on the admin page.
+
+## How it fits together
+
+```
+phone ── sendmemes-web ─────────── sendmemes-discord-bot ── pCloud
+         │  Vue app (web/)          GET /v1/viewer/*
+         │  Go server (cmd/, internal/)
+         └─ DATA_DIR: accounts.json, cache (size-limited)
+```
+
+| Path | |
+|---|---|
+| `internal/account` | Accounts, invitations, sessions, hearts |
+| `internal/cache` | Size-limited disk cache |
+| `internal/library` | The album list, held in memory; search; the daily feed; the NSFW split |
+| `internal/source` | Where the library comes from: `local` folder or `bot` |
+| `internal/media` | Thumbnails and screen-sized previews |
+| `internal/httpapi` | The API, who may see what, and static files |
+| `web/src` | The app |

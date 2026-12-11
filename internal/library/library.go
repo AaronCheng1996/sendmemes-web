@@ -1,0 +1,377 @@
+// Package library holds the catalog of albums: what exists, not the bytes.
+//
+// The whole catalog lives in memory, so browsing, searching and the daily feed
+// never wait on the source. Only opening a file that is not cached does.
+package library
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/AaronCheng1996/sendmemes-web/internal/atomicfile"
+)
+
+// Media kinds.
+const (
+	Image = "image"
+	Video = "video"
+)
+
+// Media is one file.
+type Media struct {
+	ID      string `json:"id"`
+	AlbumID string `json:"album_id"`
+	Kind    string `json:"kind"`
+	Name    string `json:"name"`
+	Size    int64  `json:"size"`
+	// Version changes when the file's content does. It is part of every media
+	// URL, which is what makes it safe for browsers to cache them forever.
+	Version string `json:"v"`
+	// Ref is the source's own locator for the file, if its ID is not enough.
+	Ref string `json:"ref,omitempty"`
+}
+
+// Album is a folder of media.
+type Album struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Path      string    `json:"path"` // folder path, the album's own name included
+	Mode      string    `json:"mode"` // the bot's send mode; "Order" marks a comic
+	Likes     int       `json:"likes"`
+	UpdatedAt time.Time `json:"updated_at"`
+	CoverID   string    `json:"cover_id"`
+	NSFW      bool      `json:"nsfw"`
+	Media     []Media   `json:"media"`
+}
+
+// Folder is the path of the folder holding the album.
+func (a *Album) Folder() string {
+	i := strings.LastIndexByte(a.Path, '/')
+	if i < 0 {
+		return ""
+	}
+	return a.Path[:i]
+}
+
+// Variant selects which rendition of a file to open.
+type Variant string
+
+const (
+	Original Variant = "orig"
+	Thumb    Variant = "thumb"
+)
+
+var (
+	// ErrNotFound means the file or album does not exist.
+	ErrNotFound = errors.New("not found")
+	// ErrNoThumb means the source cannot make a thumbnail of this file.
+	ErrNoThumb = errors.New("no thumbnail")
+)
+
+// Stream is an open file. Status and ContentRange matter only when a byte
+// range was asked for.
+type Stream struct {
+	Body         io.ReadCloser
+	Size         int64 // -1 when unknown
+	ContentType  string
+	Status       int
+	ContentRange string
+}
+
+// Source is where the library comes from.
+type Source interface {
+	Name() string
+	// Load lists the whole library. prev is the last result (possibly nil), so
+	// a source can skip albums that have not changed.
+	Load(ctx context.Context, prev *Snapshot) ([]Album, error)
+	// Open streams one file. byteRange is a Range header, or empty.
+	Open(ctx context.Context, m Media, v Variant, byteRange string) (*Stream, error)
+}
+
+// Liker is a Source that can pass a like on to the bot's album rating.
+type Liker interface {
+	Like(ctx context.Context, albumID string) error
+}
+
+// Snapshot is the library at one moment. It is never modified once built.
+type Snapshot struct {
+	Format   int       `json:"format"`
+	Source   string    `json:"source"`
+	SyncedAt time.Time `json:"synced_at"`
+	Albums   []Album   `json:"albums"`
+
+	albums map[string]*Album
+	media  map[string]*Media
+
+	safe, nsfw *Snapshot
+}
+
+// format is the version of the saved snapshot. One saved before albums said
+// whether they were NSFW must not be read as if none of them were.
+const format = 2
+
+func newSnapshot(source string, at time.Time, albums []Album) *Snapshot {
+	var safe, nsfw []Album
+	for _, a := range albums {
+		if a.NSFW {
+			nsfw = append(nsfw, a)
+		} else {
+			safe = append(safe, a)
+		}
+	}
+	s := index(source, at, albums)
+	s.safe, s.nsfw = index(source, at, safe), index(source, at, nsfw)
+	return s
+}
+
+// Safe is the library without its NSFW albums, and NSFW is only those. What is
+// in one does not exist in the other, whichever way it is asked for.
+func (s *Snapshot) Safe() *Snapshot { return s.safe }
+
+// NSFW is the other half of Safe.
+func (s *Snapshot) NSFW() *Snapshot { return s.nsfw }
+
+func index(source string, at time.Time, albums []Album) *Snapshot {
+	s := &Snapshot{Format: format, Source: source, SyncedAt: at, Albums: albums, albums: map[string]*Album{}, media: map[string]*Media{}}
+	for i := range s.Albums {
+		a := &s.Albums[i]
+		s.albums[a.ID] = a
+		for j := range a.Media {
+			s.media[a.Media[j].ID] = &a.Media[j]
+		}
+	}
+	return s
+}
+
+// Album looks an album up by id. It is safe on a nil snapshot.
+func (s *Snapshot) Album(id string) *Album {
+	if s == nil {
+		return nil
+	}
+	return s.albums[id]
+}
+
+// Media looks a file up by id.
+func (s *Snapshot) Media(id string) *Media { return s.media[id] }
+
+// MediaCount is the number of files in the library.
+func (s *Snapshot) MediaCount() int { return len(s.media) }
+
+// Sort orders for Find.
+const (
+	SortRecent  = "recent"
+	SortPopular = "popular"
+	SortName    = "name"
+	SortSize    = "size"
+)
+
+// Find lists albums by name search and folder (its whole subtree).
+func (s *Snapshot) Find(q, folder, sort string) []*Album {
+	q = strings.ToLower(strings.TrimSpace(q))
+	folder = strings.ToLower(strings.Trim(folder, "/"))
+	var out []*Album
+	for i := range s.Albums {
+		a := &s.Albums[i]
+		if q != "" && !strings.Contains(strings.ToLower(a.Name), q) {
+			continue
+		}
+		if !within(strings.ToLower(a.Folder()), folder) {
+			continue
+		}
+		out = append(out, a)
+	}
+	slices.SortStableFunc(out, func(a, b *Album) int {
+		byName := func() int {
+			if NaturalLess(a.Name, b.Name) {
+				return -1
+			}
+			return 1
+		}
+		switch sort {
+		case SortPopular:
+			return cmp.Or(cmp.Compare(b.Likes, a.Likes), byName())
+		case SortName:
+			return byName()
+		case SortSize:
+			return cmp.Or(cmp.Compare(len(b.Media), len(a.Media)), byName())
+		default:
+			return cmp.Or(b.UpdatedAt.Compare(a.UpdatedAt), byName())
+		}
+	})
+	return out
+}
+
+// within reports whether path is folder or beneath it; "" holds everything.
+func within(path, folder string) bool {
+	return folder == "" || path == folder || strings.HasPrefix(path, folder+"/")
+}
+
+// Folder is a folder that holds albums.
+type Folder struct {
+	Path  string `json:"path"`
+	Count int    `json:"count"`
+}
+
+// Folders lists every folder directly holding albums.
+func (s *Snapshot) Folders() []Folder {
+	count := map[string]int{}
+	for i := range s.Albums {
+		count[s.Albums[i].Folder()]++
+	}
+	out := make([]Folder, 0, len(count))
+	for path, n := range count {
+		out = append(out, Folder{path, n})
+	}
+	slices.SortFunc(out, func(a, b Folder) int { return cmp.Compare(a.Path, b.Path) })
+	return out
+}
+
+// Store keeps the current snapshot, refreshing it on a schedule and saving it
+// to disk so a restart serves the library at once, source reachable or not.
+type Store struct {
+	src  Source
+	path string
+	nsfw []string // folders, lower case
+
+	snap    atomic.Pointer[Snapshot]
+	syncing sync.Mutex
+	lastErr atomic.Pointer[string]
+}
+
+// NewStore creates a store, loading the last saved snapshot if there is one.
+// Every album in nsfwFolders or beneath them is NSFW, whatever the source says.
+func NewStore(src Source, path string, nsfwFolders []string) *Store {
+	s := &Store{src: src, path: path}
+	for _, f := range nsfwFolders {
+		s.nsfw = append(s.nsfw, strings.ToLower(f))
+	}
+	s.snap.Store(newSnapshot(src.Name(), time.Time{}, nil))
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return s
+	}
+	var saved Snapshot
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		slog.Warn("ignoring unreadable library snapshot", "err", err)
+	} else if saved.Source == src.Name() && saved.Format == format {
+		s.mark(saved.Albums)
+		s.snap.Store(newSnapshot(saved.Source, saved.SyncedAt, saved.Albums))
+	}
+	return s
+}
+
+// mark flags the albums in NSFW folders.
+func (s *Store) mark(albums []Album) {
+	for i := range albums {
+		for _, f := range s.nsfw {
+			if within(strings.ToLower(albums[i].Path), f) {
+				albums[i].NSFW = true
+			}
+		}
+	}
+}
+
+// Snapshot returns the current library, NSFW albums included.
+func (s *Store) Snapshot() *Snapshot { return s.snap.Load() }
+
+// LastError is the message of the last sync if it failed, else "".
+func (s *Store) LastError() string {
+	if p := s.lastErr.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+
+// Run syncs now and then every interval until ctx ends.
+func (s *Store) Run(ctx context.Context, interval time.Duration) {
+	for {
+		if err := s.Sync(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("library sync failed", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(interval):
+		}
+	}
+}
+
+// Sync refreshes the snapshot from the source.
+func (s *Store) Sync(ctx context.Context) error {
+	s.syncing.Lock()
+	defer s.syncing.Unlock()
+
+	prev := s.snap.Load()
+	start := time.Now()
+	albums, err := s.src.Load(ctx, prev)
+	if err == nil && len(albums) == 0 && len(prev.Albums) > 0 {
+		// Far more likely a broken source than an emptied library.
+		err = errors.New("source returned no albums; keeping the previous library")
+	}
+	if err != nil {
+		msg := err.Error()
+		s.lastErr.Store(&msg)
+		return err
+	}
+	s.lastErr.Store(nil)
+	s.mark(albums)
+	next := newSnapshot(s.src.Name(), time.Now(), albums)
+	s.snap.Store(next)
+	slog.Info("library synced", "albums", len(albums), "media", next.MediaCount(), "took", time.Since(start).Round(time.Millisecond))
+	return s.save(next)
+}
+
+func (s *Store) save(snap *Snapshot) error {
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		return err
+	}
+	if err := atomicfile.Write(s.path, raw); err != nil {
+		return fmt.Errorf("save library: %w", err)
+	}
+	return nil
+}
+
+// NaturalLess compares names the way a person would, so "2.jpg" comes before
+// "10.jpg".
+func NaturalLess(a, b string) bool {
+	a, b = strings.ToLower(a), strings.ToLower(b)
+	for a != "" && b != "" {
+		da, db := digits(a), digits(b)
+		if da > 0 && db > 0 {
+			na, nb := strings.TrimLeft(a[:da], "0"), strings.TrimLeft(b[:db], "0")
+			if len(na) != len(nb) {
+				return len(na) < len(nb)
+			}
+			if na != nb {
+				return na < nb
+			}
+			a, b = a[da:], b[db:]
+			continue
+		}
+		if a[0] != b[0] {
+			return a[0] < b[0]
+		}
+		a, b = a[1:], b[1:]
+	}
+	return len(a) < len(b)
+}
+
+func digits(s string) int {
+	n := 0
+	for n < len(s) && s[n] >= '0' && s[n] <= '9' {
+		n++
+	}
+	return n
+}
