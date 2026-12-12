@@ -237,6 +237,20 @@ async function sync() {
         <small v-else>{{ t("Today's picks, the covers and each album's first screen are fetched after each sync and at midnight.") }}</small>
       </div>
     </section>
+
+    <section v-if="status?.push" class="group">
+      <h2>{{ t('Notifications') }}</h2>
+      <template v-if="status.push.enabled">
+        <div class="row"><span>{{ t('Devices that asked for them') }}</span><b>{{ status.push.devices }}</b></div>
+        <div v-if="new Date(status.push.sent_at).getFullYear() > 2000" class="row">
+          <span>{{ t('Last news') }} <small :title="exact(status.push.sent_at)">{{ ago(status.push.sent_at) }}</small></span>
+          <small>{{ t('{sent} sent, {failed} failed', { sent: status.push.sent, failed: status.push.failed }) }}</small>
+        </div>
+        <p v-if="status.push.last_error" class="warn">{{ status.push.last_error }}</p>
+      </template>
+      <p v-else-if="status.push.error" class="warn">{{ t('Notifications are off: {error}', { error: status.push.error }) }}</p>
+      <p v-else>{{ t('Notifications are turned off on this server.') }}</p>
+    </section>
   </main>
 </template>
 

@@ -297,6 +297,26 @@ func (s *Store) Session(token string) (u User, renewed, ok bool) {
 	return u, renewed, true
 }
 
+// SessionKey is how a session is known without its token: what the accounts
+// file stores in the token's place.
+func SessionKey(token string) string { return hashToken(token) }
+
+// SessionUser is whose session key is, if it is still good. Unlike Session it
+// does not extend it: something sent to the device is not the device in use.
+func (s *Store) SessionUser(key string) (User, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ss := s.data.Sessions[key]
+	if ss == nil || s.now().Sub(ss.SeenAt) > SessionFor {
+		return User{}, false
+	}
+	u := s.data.user(ss.UserID)
+	if u == nil || u.Disabled {
+		return User{}, false
+	}
+	return *u, true
+}
+
 // Logout ends one session.
 func (s *Store) Logout(token string) error {
 	id := hashToken(token)

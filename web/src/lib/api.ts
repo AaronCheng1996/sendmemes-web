@@ -112,6 +112,29 @@ export interface Status {
   sync_error: string
   cache: CacheStats[]
   warm: WarmStatus
+  push: PushStatus
+}
+
+/** Notifications of new albums. */
+export interface PushStatus {
+  enabled: boolean
+  /** Why it is not enabled, when push.json could not be read. */
+  error?: string
+  devices: number
+  /** The last time news went out. */
+  sent_at: string
+  sent: number
+  failed: number
+  removed: number
+  last_error?: string
+}
+
+/** A device's subscription as the browser gives it, and what it asked for. */
+export interface PushSubscriptionJSON {
+  endpoint: string
+  keys: { p256dh: string; auth: string }
+  nsfw: boolean
+  lang: string
 }
 
 /** A file someone has looked at. */
@@ -145,6 +168,11 @@ const MESSAGES: Record<string, string> = {
   'admins only': msg('Only admins can do that.'),
   'not your own account': msg('Not on your own account.'),
   'warming the cache is turned off': msg('Fetching ahead is turned off.'),
+  'notifications are turned off': msg('Notifications are turned off on this server.'),
+  'push service not allowed': msg("This browser's push service is not one the site knows."),
+  'invalid subscription keys': msg('The browser gave an unusable subscription. Try again.'),
+  'this device is not subscribed': msg('This device is not subscribed any more. Turn notifications on again.'),
+  'the push service refused the notification': msg("The browser's push service did not take the notification."),
 }
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
@@ -194,6 +222,12 @@ export const api = {
     call<AlbumPage>(`/api/albums?${query(q)}`),
   album: (id: string) => call<AlbumDetail>(`/api/albums/${id}`),
   randomAlbum: (room: Room) => call<{ id: string }>(`/api/albums/random?${query({ room })}`),
+
+  /** The key to subscribe with; empty when the server has notifications off. */
+  pushKey: () => call<{ key: string }>('/api/push'),
+  subscribe: (sub: PushSubscriptionJSON) => send('POST', '/api/push', sub),
+  unsubscribe: (endpoint: string) => send('DELETE', '/api/push', { endpoint }),
+  testPush: (endpoint: string) => send('POST', '/api/push/test', { endpoint }),
 }
 
 export const admin = {

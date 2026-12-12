@@ -21,6 +21,7 @@ import (
 	"github.com/AaronCheng1996/sendmemes-web/internal/httpapi"
 	"github.com/AaronCheng1996/sendmemes-web/internal/library"
 	"github.com/AaronCheng1996/sendmemes-web/internal/media"
+	"github.com/AaronCheng1996/sendmemes-web/internal/push"
 	"github.com/AaronCheng1996/sendmemes-web/internal/source/bot"
 	"github.com/AaronCheng1996/sendmemes-web/internal/source/local"
 	"github.com/AaronCheng1996/sendmemes-web/internal/warm"
@@ -77,6 +78,12 @@ func run() error {
 		store.AfterSync(warmer.AfterSync())
 		go warmer.Run(ctx)
 	}
+	var notify *push.Service
+	if cfg.Push {
+		notify = push.Open(filepath.Join(cfg.DataDir, "push.json"), accounts, cfg.PushContact)
+		store.AfterSync(notify.AfterSync)
+		go notify.Run(ctx)
+	}
 	go store.Run(ctx, cfg.SyncInterval)
 
 	app, err := fs.Sub(web.Dist, "dist")
@@ -85,7 +92,7 @@ func run() error {
 	}
 	api := &httpapi.Server{
 		Accounts: accounts, Store: store, Source: src, Media: mediaService,
-		Feed: feed, NSFWFeed: nsfwFeed, History: seen, Warm: warmer, App: app,
+		Feed: feed, NSFWFeed: nsfwFeed, History: seen, Warm: warmer, Push: notify, App: app,
 	}
 	// No write timeout: a paused video may legitimately take hours to send.
 	srv := &http.Server{Handler: api.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref, shallowRef, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import AlbumCard from '../components/AlbumCard.vue'
 import AppIcon from '../components/AppIcon.vue'
@@ -20,6 +20,7 @@ const SORTS: { value: Sort; label: string }[] = [
 ]
 
 const router = useRouter()
+const route = useRoute()
 const q = ref('')
 const folder = ref('')
 const albums = shallowRef<Album[]>([])
@@ -65,6 +66,17 @@ watch(room, () => {
   total.value = -1
   void load(true)
 })
+// A notification of new albums links here with what it is about.
+watch(
+  () => route.query,
+  (asked) => {
+    if (route.name !== 'albums' || (!asked.room && !asked.sort)) return
+    if (asked.room === 'nsfw' && canSwitchRoom.value) room.value = 'nsfw'
+    if (asked.sort === 'recent') prefs.sort.value = 'recent'
+    void router.replace({ query: {} })
+  },
+  { immediate: true },
+)
 void load(true)
 
 async function surprise() {

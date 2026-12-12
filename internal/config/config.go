@@ -34,6 +34,10 @@ type Config struct {
 	Warm         bool
 	SyncInterval time.Duration
 	NSFWFolders  []string
+	// Push is whether devices may ask to be told of new albums. PushContact
+	// is how push services may reach whoever runs the site.
+	Push        bool
+	PushContact string
 
 	DailyCount int
 	Location   *time.Location
@@ -84,6 +88,8 @@ func Load() (Config, error) {
 		Warm:         boolean("CACHE_WARM", "true"),
 		SyncInterval: duration("SYNC_INTERVAL", "10m"),
 		NSFWFolders:  list("NSFW_FOLDERS"),
+		Push:         boolean("PUSH", "true"),
+		PushContact:  get("PUSH_CONTACT", ""),
 		DailyCount:   int(number("DAILY_COUNT", "30")),
 	}
 	if c.SyncInterval < time.Second {

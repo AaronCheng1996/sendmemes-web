@@ -174,6 +174,30 @@ const zh: Record<string, string> = {
   '{fetched} fetched ({size}), {cached} already here, {failed} failed': '抓了 {fetched} 個（{size}），{cached} 個本來就有，{failed} 個失敗',
   "Today's picks, the covers and each album's first screen are fetched after each sync and at midnight.": '每次同步後和午夜會預先抓取今日推薦、封面和每本相簿的第一頁。',
   '{n} file, {rate} found in the cache|{n} files, {rate} found in the cache': '{n} 個檔案，命中率 {rate}',
+
+  // --- notifications
+  'Notifications': '通知',
+  'Tell me about new albums': '有新相簿時通知我',
+  'Count NSFW albums too': '也算進 NSFW 相簿',
+  'Send a test notification': '傳一則測試通知',
+  'Sent. It should show up in a moment.': '已送出，稍後就會出現。',
+  'At most one notification on this device after each sync that brings new albums or files.': '每次同步有新相簿或新檔案時，這台裝置最多收到一則通知。',
+  'NSFW albums are only counted, never named.': 'NSFW 相簿只會計數，不會顯示名稱。',
+  'Checking…': '檢查中…',
+  'Notifications need the site to be opened over https.': '通知需要用 https 開啟網站。',
+  'On an iPhone or iPad, add the site to the Home Screen first (Share, then Add to Home Screen), open it from there and turn notifications on here.':
+    'iPhone 或 iPad 請先把網站加入主畫面（分享 → 加入主畫面），從主畫面打開後再到這裡開啟通知。',
+  'This browser cannot show notifications from the site.': '這個瀏覽器無法顯示網站的通知。',
+  "Notifications are blocked for this site. Allow them in the browser's site settings, then come back.": '這個網站的通知被封鎖了。請到瀏覽器的網站設定允許通知，再回來這裡。',
+  'Notifications are turned off on this server.': '這台伺服器關閉了通知。',
+  "This browser's push service is not one the site knows.": '網站不認得這個瀏覽器的推播服務。',
+  'The browser gave an unusable subscription. Try again.': '瀏覽器給的訂閱資料無法使用，請再試一次。',
+  'This device is not subscribed any more. Turn notifications on again.': '這台裝置已經沒有訂閱了，請重新開啟通知。',
+  "The browser's push service did not take the notification.": '瀏覽器的推播服務沒有收下這則通知。',
+  'Devices that asked for them': '開啟通知的裝置',
+  'Last news': '上次通知',
+  '{sent} sent, {failed} failed': '送出 {sent} 則，失敗 {failed} 則',
+  'Notifications are off: {error}': '通知已關閉：{error}',
 }
 
 export default zh

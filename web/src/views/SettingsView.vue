@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import AppIcon from '../components/AppIcon.vue'
 import { forgetPictures, loadMe, me, signOut } from '../lib/account'
 import { api } from '../lib/api'
-import { msg, t, type LangChoice } from '../lib/i18n'
+import { lang, msg, t, type LangChoice } from '../lib/i18n'
 import { prefs } from '../lib/prefs'
+import { checkPush, disablePush, enablePush, pushState, testPush, updatePush, type PushState } from '../lib/push'
 import { bytes, toast } from '../lib/ui'
 
 // --- account --------------------------------------------------------------------
@@ -69,6 +70,50 @@ async function clearDevice() {
   await measure()
 }
 
+// --- notifications ----------------------------------------------------------------
+
+const PUSH_NOTES: Partial<Record<PushState, string>> = {
+  checking: msg('Checking…'),
+  insecure: msg('Notifications need the site to be opened over https.'),
+  install: msg('On an iPhone or iPad, add the site to the Home Screen first (Share, then Add to Home Screen), open it from there and turn notifications on here.'),
+  unsupported: msg('This browser cannot show notifications from the site.'),
+  'server-off': msg('Notifications are turned off on this server.'),
+  denied: msg("Notifications are blocked for this site. Allow them in the browser's site settings, then come back."),
+}
+
+const pushBusy = ref(false)
+void checkPush()
+
+async function busyWith(action: () => Promise<void>) {
+  pushBusy.value = true
+  try {
+    await action()
+  } catch (err) {
+    toast((err as Error).message)
+  } finally {
+    pushBusy.value = false
+  }
+}
+
+const setPush = (e: Event) => {
+  const box = e.target as HTMLInputElement
+  void busyWith(() => (box.checked ? enablePush() : disablePush())).then(() => (box.checked = pushState.value === 'on'))
+}
+
+const sendTest = () =>
+  busyWith(async () => {
+    await testPush()
+    toast(t('Sent. It should show up in a moment.'))
+  })
+
+watch(prefs.pushNSFW, () => void busyWith(updatePush))
+
+const pushNote = computed(() => {
+  const parts = [t('At most one notification on this device after each sync that brings new albums or files.')]
+  if (me.value?.show_nsfw) parts.push(t('NSFW albums are only counted, never named.'))
+  return parts.join(lang.value === 'zh' ? '' : ' ')
+})
+
 const LANGS: { value: LangChoice; label: string }[] = [
   { value: 'auto', label: msg('As the device') },
   { value: 'en', label: 'English' },
@@ -104,6 +149,23 @@ const LANGS: { value: LangChoice; label: string }[] = [
           <option v-for="l in LANGS" :key="l.value" :value="l.value">{{ l.value === 'auto' ? t(l.label) : l.label }}</option>
         </select>
       </label>
+    </section>
+
+    <section class="group">
+      <h2>{{ t('Notifications') }}</h2>
+      <template v-if="pushState === 'on' || pushState === 'off'">
+        <label class="row">
+          <span>{{ t('Tell me about new albums') }}</span>
+          <input type="checkbox" :checked="pushState === 'on'" :disabled="pushBusy" @change="setPush" />
+        </label>
+        <label v-if="pushState === 'on' && me?.show_nsfw" class="row">
+          <span>{{ t('Count NSFW albums too') }}</span>
+          <input v-model="prefs.pushNSFW.value" type="checkbox" :disabled="pushBusy" />
+        </label>
+        <button v-if="pushState === 'on'" class="row link" :disabled="pushBusy" @click="sendTest">{{ t('Send a test notification') }}<AppIcon name="next" :size="18" /></button>
+        <p>{{ pushNote }}</p>
+      </template>
+      <p v-else>{{ t(PUSH_NOTES[pushState] ?? '') }}</p>
     </section>
 
     <section v-if="me?.nsfw" class="group">

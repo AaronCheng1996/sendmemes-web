@@ -154,6 +154,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if s.Push != nil {
+		s.Push.ForgetSession(account.SessionKey(sessionToken(r))) // this device is someone else's now
+	}
 	err := s.Accounts.Logout(sessionToken(r))
 	setSession(w, r, "")
 	forgetPictures(w)
@@ -364,6 +367,9 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, me account.U
 	err := s.Accounts.Delete(r.PathValue("id"))
 	if err == nil {
 		s.History.Forget(r.PathValue("id"))
+		if s.Push != nil {
+			s.Push.ForgetUser(r.PathValue("id"))
+		}
 	}
 	done(w, err)
 }

@@ -1,7 +1,9 @@
 import { createApp } from 'vue'
 
 import App from './App.vue'
+import { me, ready } from './lib/account'
 import { session } from './lib/api'
+import { checkPush } from './lib/push'
 import router from './router'
 import './style.css'
 
@@ -17,3 +19,12 @@ createApp(App).use(router).mount('#app')
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   void navigator.serviceWorker.register('/sw.js').catch(() => {})
 }
+
+// A notification that was tapped while the app was open.
+navigator.serviceWorker?.addEventListener('message', (e: MessageEvent<{ open?: unknown }>) => {
+  if (typeof e.data?.open === 'string' && e.data.open.startsWith('/')) void router.push(e.data.open)
+})
+
+void ready().then(() => {
+  if (me.value) void checkPush()
+})

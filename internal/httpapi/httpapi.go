@@ -22,6 +22,7 @@ import (
 	"github.com/AaronCheng1996/sendmemes-web/internal/history"
 	"github.com/AaronCheng1996/sendmemes-web/internal/library"
 	"github.com/AaronCheng1996/sendmemes-web/internal/media"
+	"github.com/AaronCheng1996/sendmemes-web/internal/push"
 	"github.com/AaronCheng1996/sendmemes-web/internal/warm"
 )
 
@@ -34,8 +35,9 @@ type Server struct {
 	Feed     *library.Feed
 	NSFWFeed *library.Feed
 	History  *history.Store
-	Warm     *warm.Warmer // nil when warming the cache is turned off
-	App      fs.FS        // the built web app
+	Warm     *warm.Warmer  // nil when warming the cache is turned off
+	Push     *push.Service // nil when notifications are turned off
+	App      fs.FS         // the built web app
 
 	appFiles sync.Map // name -> appFile
 }
@@ -73,6 +75,10 @@ func (s *Server) Handler() http.Handler {
 	user("GET /api/albums/random", s.randomAlbum)
 	user("GET /api/albums/{id}", s.album)
 	user("GET /media/{id}/{variant}", s.media)
+	user("GET /api/push", s.pushKey)
+	user("POST /api/push", s.subscribe)
+	user("DELETE /api/push", s.unsubscribe)
+	user("POST /api/push/test", s.testPush)
 
 	admin("GET /api/admin/people", s.people)
 	admin("POST /api/admin/invites", s.makeInvite)
@@ -305,6 +311,7 @@ func (s *Server) status(w http.ResponseWriter, _ *http.Request, _ account.User) 
 	reply(w, map[string]any{
 		"source": s.Source.Name(), "albums": len(snap.Albums), "nsfw_albums": len(snap.NSFW().Albums), "media": snap.MediaCount(),
 		"synced_at": snap.SyncedAt, "sync_error": s.Store.LastError(), "cache": s.Media.Stats(), "warm": s.warmStatus(),
+		"push": s.pushStatus(),
 	})
 }
 

@@ -38,4 +38,6 @@ export const prefs = {
   /** Where the feed was left off, so reopening it the same day carries on. */
   feed: stored('feed', { date: '', index: 0 }),
   nsfwFeed: stored('nsfw-feed', { date: '', index: 0 }),
+  /** Notifications on this device also count new NSFW files. */
+  pushNSFW: stored('push-nsfw', false),
 }

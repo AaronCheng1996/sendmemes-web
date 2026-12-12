@@ -16,6 +16,10 @@ manages the collection; this is for looking at it.
 - **Cache** – files are fetched from pCloud once, then served from local disk
   under a fixed size limit, and kept by the browser. The day's picks and the
   album covers are fetched ahead, so opening the site does not wait on pCloud
+- **Notifications** – a device can ask, in Settings, to be told when a sync
+  brings new albums or files: one notification per sync, NSFW only counted and
+  only for those who see it. Needs HTTPS; on an iPhone, the site added to the
+  Home Screen
 
 The plan is in [docs/PLAN.md](docs/PLAN.md) (Chinese).
 
@@ -86,7 +90,7 @@ not.
 phone ── sendmemes-web ─────────── sendmemes-discord-bot ── pCloud
          │  Vue app (web/)          GET /v1/viewer/*
          │  Go server (cmd/, internal/)
-         └─ DATA_DIR: accounts.json, history.json, cache (size-limited)
+         └─ DATA_DIR: accounts.json, history.json, push.json, cache (size-limited)
 ```
 
 | Path | |
@@ -96,6 +100,7 @@ phone ── sendmemes-web ─────────── sendmemes-discord-b
 | `internal/history` | What each account has looked at lately |
 | `internal/library` | The album list, held in memory; search; the daily feed; the NSFW split |
 | `internal/warm` | Fetching what people are about to look at into the cache |
+| `internal/push` | Web Push: the devices that opted in, and what each is told after a sync |
 | `internal/source` | Where the library comes from: `local` folder or `bot` |
 | `internal/media` | Thumbnails and screen-sized previews |
 | `internal/httpapi` | The API, who may see what, and static files |

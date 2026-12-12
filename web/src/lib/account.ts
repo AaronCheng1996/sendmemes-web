@@ -1,6 +1,7 @@
 import { computed, ref, shallowRef } from 'vue'
 
 import { api, type Me, type Media, type Room } from './api'
+import { dropPush } from './push'
 import { toast } from './ui'
 
 /** Who is signed in: null for nobody, undefined until the server has said. */
@@ -57,6 +58,7 @@ export async function forgetPictures() {
 }
 
 export async function signOut() {
+  await dropPush()
   await api.logout()
   await forgetPictures()
   window.location.replace('/login') // a full load, so nothing is left in memory
