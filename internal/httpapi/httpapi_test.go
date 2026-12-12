@@ -49,6 +49,7 @@ type testSite struct {
 	source   *likeSource
 	progress *progress.Store
 	sessions map[string]string
+	server   *Server
 }
 
 // tempDir is t.TempDir for files that are replaced often: on Windows a virus
@@ -129,7 +130,7 @@ func site(t *testing.T) *testSite {
 		Progress: progress.Open(filepath.Join(tempDir(t), "progress.json")), Push: push.Open(filepath.Join(tempDir(t), "push.json"), accounts, ""),
 		App: fstest.MapFS{"index.html": {Data: []byte("<app>")}, "assets/a.js": {Data: []byte("js")}},
 	}
-	out := &testSite{s.Handler(), accounts, store, src, s.Progress, map[string]string{}}
+	out := &testSite{s.Handler(), accounts, store, src, s.Progress, map[string]string{}, s}
 	for name, in := range map[string]account.Invite{"admin": {Admin: true}, "friend": {}, "shy": {NSFW: true}, "bold": {NSFW: true}} {
 		_, invite, _ := accounts.Invite(in)
 		if out.sessions[name], err = accounts.Join(invite, name, "password"); err != nil {

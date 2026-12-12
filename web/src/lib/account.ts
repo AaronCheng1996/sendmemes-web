@@ -20,9 +20,13 @@ export const room = computed<Room>({
 
 const saved = ref(new Set<string>())
 
+/** The library can be searched by the text in its pictures, which takes the bot. */
+export const canSearchText = ref(false)
+
 export async function loadMe() {
-  const { user } = await api.session()
+  const { user, text_search } = await api.session()
   me.value = user
+  canSearchText.value = !!text_search
   saved.value = new Set(user?.saved)
   if (!canSwitchRoom.value) chosen.value = ''
 }

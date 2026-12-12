@@ -77,6 +77,7 @@ func (s *Server) Handler() http.Handler {
 	user("GET /api/albums", s.albums)
 	user("GET /api/albums/random", s.randomAlbum)
 	user("GET /api/albums/{id}", s.album)
+	user("GET /api/search", s.search)
 	user("GET /api/progress", s.resume)
 	user("PUT /api/progress/{album}", s.setProgress)
 	user("POST /api/progress/{album}", s.setProgress) // a beacon, sent as the page is hidden

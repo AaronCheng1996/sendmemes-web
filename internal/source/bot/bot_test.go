@@ -6,7 +6,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +25,7 @@ type fakeBot struct {
 	details int    // album detail requests served
 	nsfw    string // album 2's, as JSON
 	likes   int
+	search  url.Values // the last search asked for
 }
 
 func (f *fakeBot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -74,6 +77,13 @@ func (f *fakeBot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST /v1/viewer/albums/1/like":
 		f.likes++
 		w.WriteHeader(http.StatusNoContent)
+	case "GET /v1/viewer/search":
+		f.search = r.URL.Query()
+		if f.search.Get("q") == "broken" {
+			io.WriteString(w, "{not json")
+			return
+		}
+		fmt.Fprint(w, `{"items":[{"id":20,"album_id":2,"text":"兔子\n跑了"},{"id":10,"album_id":1,"text":"this is fine"}],"total":3,"offset":0,"limit":200}`)
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
@@ -161,6 +171,33 @@ func TestErrorsDoNotLeakSignatures(t *testing.T) {
 	_, err := src.Open(t.Context(), m, library.Original, "")
 	if err == nil || strings.Contains(err.Error(), "sig=") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestSearchText(t *testing.T) {
+	f, src, _ := setup(t)
+	var _ library.Searcher = src
+
+	hits, more, err := src.SearchText(t.Context(), " 兔子 & co ", 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The query goes as typed: the bot does its own folding.
+	if q, limit := f.search.Get("q"), f.search.Get("limit"); q != " 兔子 & co " || limit != "200" {
+		t.Errorf("asked the bot for q=%q limit=%s", q, limit)
+	}
+	want := []library.TextHit{{MediaID: "20", Text: "兔子\n跑了"}, {MediaID: "10", Text: "this is fine"}}
+	if !slices.Equal(hits, want) || !more {
+		t.Errorf("hits = %+v, more = %v", hits, more)
+	}
+
+	// What someone searched for is nobody else's business, the log's included.
+	if _, _, err := src.SearchText(t.Context(), "broken", 10); err == nil || strings.Contains(err.Error(), "broken") {
+		t.Errorf("err = %v", err)
+	}
+	src.base = "http://127.0.0.1:1"
+	if _, _, err := src.SearchText(t.Context(), "private words", 10); err == nil || strings.Contains(err.Error(), "private") {
+		t.Errorf("err = %v", err)
 	}
 }
 

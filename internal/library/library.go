@@ -104,6 +104,23 @@ type Liker interface {
 	Like(ctx context.Context, albumID string) error
 }
 
+// Searcher is a Source that can find pictures by the text in them. It
+// searches the whole library, NSFW included: what each person may see of the
+// result is for the caller to decide.
+type Searcher interface {
+	// SearchText lists up to limit pictures whose text contains q, the newest
+	// first, and says whether there were more.
+	SearchText(ctx context.Context, q string, limit int) (hits []TextHit, more bool, err error)
+}
+
+// TextHit is a picture whose text matched a search.
+type TextHit struct {
+	MediaID string
+	// Text is what was read off the picture, a line of the picture to a line,
+	// shortened if long.
+	Text string
+}
+
 // Snapshot is the library at one moment. It is never modified once built.
 type Snapshot struct {
 	Format   int       `json:"format"`

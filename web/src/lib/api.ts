@@ -54,6 +54,19 @@ export interface FeedPage {
   next: string
 }
 
+/** A picture found by the text in it. */
+export interface TextHit extends Media {
+  /** The text read off the picture, a line to a line; cut short with … if long. */
+  text: string
+}
+
+export interface TextPage {
+  /** The newest first. */
+  items: TextHit[]
+  /** There were more than one search brings back: a longer query finds the rest. */
+  more: boolean
+}
+
 export interface AlbumPage {
   items: Album[]
   total: number
@@ -179,6 +192,8 @@ const MESSAGES: Record<string, string> = {
   'sign in first': msg('Please sign in first.'),
   'album not found': msg('That album does not exist.'),
   'not found': msg('That does not exist (any more).'),
+  'text search is not available': msg('Searching the text in pictures is not available here.'),
+  'search failed': msg('The search failed.'),
   'the library is empty': msg('There are no albums here yet.'),
   'sync failed': msg('The sync failed.'),
   'could not save': msg('The server could not save that.'),
@@ -219,7 +234,8 @@ const query = (q: Record<string, string | number>) =>
   new URLSearchParams(Object.entries(q).map(([k, v]) => [k, String(v)])).toString()
 
 export const api = {
-  session: () => call<{ user: Me | null }>('/api/session'),
+  /** text_search: the library can be searched by the text in the pictures. */
+  session: () => call<{ user: Me | null; text_search?: boolean }>('/api/session'),
   login: (name: string, password: string) => send('POST', '/api/login', { name, password }),
   logout: () => send('POST', '/api/logout'),
   /** The name is whose password the link resets, or empty for a new account. */
@@ -240,6 +256,8 @@ export const api = {
     call<AlbumPage>(`/api/albums?${query(q)}`),
   album: (id: string) => call<AlbumDetail>(`/api/albums/${id}`),
   randomAlbum: (room: Room) => call<{ id: string }>(`/api/albums/random?${query({ room })}`),
+  /** Pictures by the text in them. The server does the matching, so q goes as typed. */
+  searchText: (room: Room, q: string, signal?: AbortSignal) => call<TextPage>(`/api/search?${query({ room, q })}`, { signal }),
   /** Albums started and not finished, the most recently looked at first. */
   progress: (room: Room) => call<{ items: Resume[] }>(`/api/progress?${query({ room })}`),
   setProgress: (album: string, media: string) => send('PUT', progressPath(album), { media }),

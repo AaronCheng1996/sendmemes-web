@@ -36,6 +36,8 @@ const zh: Record<string, string> = {
   'Please sign in first.': '請先登入',
   'That album does not exist.': '找不到這本相簿',
   'That does not exist (any more).': '找不到，可能已經刪除了',
+  'Searching the text in pictures is not available here.': '這裡沒辦法搜尋圖中文字',
+  'The search failed.': '搜尋失敗',
   'There are no albums here yet.': '這裡還沒有相簿',
   'The sync failed.': '同步失敗',
   'The server could not save that.': '伺服器存不了資料',
@@ -102,6 +104,11 @@ const zh: Record<string, string> = {
   'Continue from {at} / {count}': '從 {at} / {count} 繼續看',
   'Start over': '從頭開始',
   'Continue watching': '繼續觀看',
+  'Albums or text in pictures': '搜尋相簿或圖中文字',
+  'Text in pictures': '圖中文字',
+  'No pictures with this text': '沒有圖片含有這段文字',
+  'Show all {n} albums': '顯示全部 {n} 本相簿',
+  'Only the newest matches are shown. Add a word or two to narrow it down.': '只列出最新的符合結果，多打幾個字可以縮小範圍。',
 
   // --- liked
   'Nothing liked yet': '還沒有喜歡的圖',

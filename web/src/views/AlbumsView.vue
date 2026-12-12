@@ -1,18 +1,22 @@
 <script setup lang="ts">
-import { nextTick, onActivated, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onActivated, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import AlbumCard from '../components/AlbumCard.vue'
 import AppIcon from '../components/AppIcon.vue'
+import MediaGrid from '../components/MediaGrid.vue'
+import MediaViewer from '../components/MediaViewer.vue'
 import RoomSwitch from '../components/RoomSwitch.vue'
-import { canSwitchRoom, room } from '../lib/account'
-import { api, type Album, type Resume, type Sort } from '../lib/api'
+import { canSearchText, canSwitchRoom, room } from '../lib/account'
+import { api, type Album, type Resume, type Sort, type TextHit } from '../lib/api'
 import { msg, t } from '../lib/i18n'
 import { prefs } from '../lib/prefs'
 import { progressSent } from '../lib/progress'
-import { toast, useSentinel } from '../lib/ui'
+import { toast, useSentinel, useViewer } from '../lib/ui'
 
 const PAGE = 40
+/** Albums shown above the pictures found, before asking for all of them. */
+const PEEK = 6
 const SORTS: { value: Sort; label: string }[] = [
   { value: 'recent', label: msg('Recently updated') },
   { value: 'popular', label: msg('Most liked') },
@@ -52,12 +56,19 @@ async function load(reset: boolean) {
   recheck()
 }
 
-const recheck = useSentinel('end', () => void load(false))
+const recheck = useSentinel('end', () => {
+  if (!capped.value) void load(false)
+})
 
 let typing = 0
 watch(q, () => {
   window.clearTimeout(typing)
-  typing = window.setTimeout(() => void load(true), 250)
+  allAlbums.value = false
+  if (textOn.value) textBusy.value = true // from the first keystroke, not once typing stops
+  typing = window.setTimeout(() => {
+    void load(true)
+    void findText()
+  }, 300)
 })
 watch([folder, prefs.sort], () => void load(true))
 watch(room, () => {
@@ -66,9 +77,67 @@ watch(room, () => {
   albums.value = []
   total.value = -1
   void load(true)
+  hits.value = [] // never shown in the other room, even for a moment
+  void findText()
   resume.value = []
   void loadResume()
 })
+
+// --- the text in pictures -----------------------------------------------------------
+
+/** Worth searching the pictures for: two characters, or a single Chinese, Japanese or Korean one, which is a word already. */
+const searchable = (s: string) => [...s].length >= 2 || /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(s)
+/** The search box looks in the pictures too, below the albums. */
+const textOn = computed(() => canSearchText.value && searchable(q.value.trim()))
+
+const hits = shallowRef<TextHit[]>([])
+/** There were more than came back. */
+const hitsMore = ref(false)
+const textBusy = ref(false)
+const textError = ref('')
+let textRun = 0
+let textAsked: AbortController | undefined
+
+async function findText() {
+  textAsked?.abort() // a query typed over is not worth the bot's time
+  const mine = ++textRun
+  const query = q.value.trim()
+  textError.value = ''
+  if (!canSearchText.value || !searchable(query)) {
+    hits.value = []
+    hitsMore.value = false
+    textBusy.value = false
+    return
+  }
+  const asked = (textAsked = new AbortController())
+  textBusy.value = true
+  try {
+    const page = await api.searchText(room.value, query, asked.signal)
+    if (mine !== textRun) return
+    hits.value = page.items
+    hitsMore.value = page.more
+  } catch (err) {
+    if (mine !== textRun) return
+    hits.value = []
+    textError.value = (err as Error).message
+  } finally {
+    if (mine === textRun) textBusy.value = false
+  }
+}
+
+/** Albums all shown, even with pictures found below them. */
+const allAlbums = ref(false)
+/** With pictures found too, only the first few albums, or the pictures would be out of reach. */
+const capped = computed(() => textOn.value && !allAlbums.value)
+const shownAlbums = computed(() => (capped.value ? albums.value.slice(0, PEEK) : albums.value))
+
+async function showAllAlbums() {
+  allAlbums.value = true
+  await nextTick()
+  recheck()
+}
+
+const viewer = useViewer()
 
 // --- carrying on ------------------------------------------------------------------
 
@@ -111,6 +180,7 @@ async function surprise() {
 }
 
 const label = (path: string) => path.split('/').pop() || t('Other')
+const searchLabel = computed(() => (canSearchText.value ? t('Albums or text in pictures') : t('Search albums')))
 </script>
 
 <template>
@@ -118,7 +188,7 @@ const label = (path: string) => path.split('/').pop() || t('Other')
     <header class="topbar">
       <label class="search">
         <AppIcon name="search" :size="20" />
-        <input v-model="q" type="search" :placeholder="t('Search albums')" :aria-label="t('Search albums')" enterkeyhint="search" />
+        <input v-model="q" type="search" :placeholder="searchLabel" :aria-label="searchLabel" enterkeyhint="search" />
       </label>
       <button class="iconbtn" :aria-label="t('Open one at random')" :title="t('Open one at random')" @click="surprise"><AppIcon name="shuffle" /></button>
     </header>
@@ -141,18 +211,42 @@ const label = (path: string) => path.split('/').pop() || t('Other')
       </div>
     </section>
 
+    <h2 v-if="textOn" class="found">{{ t('Albums') }}<small v-if="total > 0">{{ total }}</small></h2>
     <div v-if="error && !albums.length" class="state">
       <strong>{{ t("Couldn't load") }}</strong>{{ error }}
       <button class="btn" @click="load(true)"><AppIcon name="refresh" :size="18" />{{ t('Try again') }}</button>
     </div>
+    <p v-else-if="total === 0 && textOn" class="found__none">{{ t('No albums found') }}</p>
     <div v-else-if="total === 0" class="state">
       <strong>{{ t('No albums found') }}</strong>{{ q ? t('Try another word.') : t('They will show up here once the library has synced.') }}
     </div>
     <div v-else class="cards">
-      <template v-if="total < 0"><div v-for="i in 8" :key="i" class="skeleton cards__ghost" /></template>
-      <AlbumCard v-for="a in albums" :key="a.id" :album="a" />
+      <template v-if="total < 0"><div v-for="i in capped ? PEEK : 8" :key="i" class="skeleton cards__ghost" /></template>
+      <AlbumCard v-for="a in shownAlbums" :key="a.id" :album="a" />
     </div>
+    <button v-if="capped && total > PEEK" class="btn found__all" @click="showAllAlbums">{{ t('Show all {n} albums', { n: total }) }}</button>
     <div ref="end" />
+
+    <section v-if="textOn" class="pictures" :aria-label="t('Text in pictures')" :aria-busy="textBusy">
+      <h2 class="found">
+        {{ t('Text in pictures') }}<small v-if="hits.length">{{ hits.length }}</small>
+        <span v-if="textBusy" class="spinner found__busy" />
+      </h2>
+      <div v-if="textError" class="state">
+        <strong>{{ t("Couldn't load") }}</strong>{{ textError }}
+        <button class="btn" @click="findText"><AppIcon name="refresh" :size="18" />{{ t('Try again') }}</button>
+      </div>
+      <div v-else-if="textBusy && !hits.length" class="state"><span class="spinner" /></div>
+      <p v-else-if="!hits.length" class="found__none">{{ t('No pictures with this text') }}</p>
+      <div v-else :class="{ found__stale: textBusy }">
+        <MediaGrid :items="hits" @open="viewer.open" />
+        <p v-if="hitsMore" class="found__none">{{ t('Only the newest matches are shown. Add a word or two to narrow it down.') }}</p>
+      </div>
+    </section>
+
+    <Teleport to="body">
+      <MediaViewer v-if="textOn && hits[viewer.index.value]" :items="hits" :index="viewer.index.value" show-album @close="viewer.close" @move="viewer.move" />
+    </Teleport>
   </main>
 </template>
 
@@ -235,6 +329,48 @@ select.chip option {
 .cards__ghost {
   aspect-ratio: 1;
   border-radius: var(--r-md);
+}
+
+/* --- searching both the albums and the text in pictures */
+
+.found {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+  font-size: var(--fs-md);
+  font-weight: 800;
+}
+
+.found small {
+  color: var(--muted);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.found__busy {
+  width: var(--sp-4);
+  height: var(--sp-4);
+  border-width: 2px;
+}
+
+.found__none {
+  padding: var(--sp-2) 0;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.found__all {
+  margin-top: var(--sp-3);
+}
+
+.found__stale {
+  opacity: 0.5;
+  transition: opacity var(--fast);
+}
+
+.pictures {
+  margin-top: var(--sp-5);
 }
 
 @media (min-width: 900px) {

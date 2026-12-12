@@ -16,7 +16,7 @@ var (
 		"POST /api/seen", "GET /api/history", "DELETE /api/history",
 		"GET /api/progress", "PUT /api/progress/x", "POST /api/progress/x", "DELETE /api/progress/x",
 		"GET /api/push", "POST /api/push", "DELETE /api/push", "POST /api/push/test",
-		"GET /api/albums", "GET /api/albums/random", "GET /api/albums/x", "GET /media/x/thumb", "GET /media/x/view", "GET /media/x/orig",
+		"GET /api/albums", "GET /api/albums/random", "GET /api/albums/x", "GET /api/search", "GET /media/x/thumb", "GET /media/x/view", "GET /media/x/orig",
 	}
 	adminRoutes = []string{
 		"GET /api/admin/people", "POST /api/admin/invites", "DELETE /api/admin/invites/x", "PATCH /api/admin/users/x",

@@ -210,6 +210,29 @@ func (s *Source) Like(ctx context.Context, albumID string) error {
 	return resp.Body.Close()
 }
 
+// SearchText finds pictures by the text the bot has read off them. The bot
+// does the matching, ignoring case, spacing and full-width forms, and finding
+// Simplified Chinese text by its Traditional form, so q goes as it was typed.
+func (s *Source) SearchText(ctx context.Context, q string, limit int) ([]library.TextHit, bool, error) {
+	var page struct {
+		Items []struct {
+			ID   int    `json:"id"`
+			Text string `json:"text"`
+		} `json:"items"`
+		Total int `json:"total"`
+	}
+	query := url.Values{"q": {q}, "offset": {"0"}, "limit": {strconv.Itoa(min(max(limit, 1), pageSize))}}
+	// Errors name the route only, so what people search for stays out of the log.
+	if err := s.getJSON(ctx, "/v1/viewer/search?"+query.Encode(), &page); err != nil {
+		return nil, false, err
+	}
+	hits := make([]library.TextHit, 0, len(page.Items))
+	for _, it := range page.Items {
+		hits = append(hits, library.TextHit{MediaID: strconv.Itoa(it.ID), Text: it.Text})
+	}
+	return hits, page.Total > len(page.Items), nil
+}
+
 func (s *Source) getJSON(ctx context.Context, path string, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
@@ -219,7 +242,8 @@ func (s *Source) getJSON(ctx context.Context, path string, out any) error {
 	}
 	defer resp.Body.Close()
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(out); err != nil {
-		return fmt.Errorf("bot %s: %w", path, err)
+		route, _, _ := strings.Cut(path, "?")
+		return fmt.Errorf("bot %s: %w", route, err)
 	}
 	return nil
 }

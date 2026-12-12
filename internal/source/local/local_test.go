@@ -59,3 +59,10 @@ func TestOpenStaysInsideTheRoot(t *testing.T) {
 		t.Errorf("a still has no thumbnail of its own here: %v", err)
 	}
 }
+
+// A folder has no text read off its pictures, so the app offers no such search.
+func TestCannotSearchText(t *testing.T) {
+	if _, ok := any(New(t.TempDir(), 0)).(library.Searcher); ok {
+		t.Error("the local source claims to search text")
+	}
+}

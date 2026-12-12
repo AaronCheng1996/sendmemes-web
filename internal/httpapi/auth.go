@@ -138,7 +138,8 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 	for _, m := range s.saved(u) {
 		me.Saved = append(me.Saved, m.ID)
 	}
-	reply(w, map[string]any{"user": me})
+	_, textSearch := s.Source.(library.Searcher)
+	reply(w, map[string]any{"user": me, "text_search": textSearch})
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {

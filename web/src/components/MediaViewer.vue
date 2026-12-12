@@ -25,7 +25,8 @@ import TimeBar from './TimeBar.vue'
  * decides what it meant.
  */
 
-const props = defineProps<{ items: Media[]; index: number; showAlbum?: boolean; play?: boolean }>()
+/** A picture found by searching carries the text read off it, shown with its details. */
+const props = defineProps<{ items: (Media & { text?: string })[]; index: number; showAlbum?: boolean; play?: boolean }>()
 const emit = defineEmits<{
   close: []
   move: [number]
@@ -46,6 +47,8 @@ const zoom = reactive({ s: 1, x: 0, y: 0 })
 const zoomAnimating = ref(false)
 
 const current = computed(() => props.items[props.index])
+/** The text of a search hit is shown in full, rather than its first lines. */
+const textOpen = ref(false)
 const slots = computed(() =>
   [-1, 0, 1].flatMap((offset) => {
     const item = props.items[props.index + offset]
@@ -602,9 +605,10 @@ onBeforeUnmount(() => {
     <button v-if="soundBlocked && current?.kind === 'video'" class="lb__unmute" @pointerdown.stop @click="unmute"><AppIcon name="mute" :size="20" />{{ t('Unmute') }}</button>
 
     <Transition name="fade">
-      <footer v-if="current && chrome" class="lb__bottom" @pointerdown.stop>
+      <footer v-if="current && chrome" class="lb__bottom" :class="{ 'lb__bottom--open': textOpen && current.text }" @pointerdown.stop>
         <div class="lb__info">
           <RouterLink v-if="showAlbum" class="lb__album" :to="`/album/${current.album_id}`">{{ current.album_name }}</RouterLink>
+          <button v-if="current.text" class="lb__text" :class="{ 'lb__text--open': textOpen }" :aria-expanded="textOpen" @click="textOpen = !textOpen">{{ current.text }}</button>
           <div>{{ current.name }}</div>
           <small>{{ isGif(current) ? 'GIF · ' : '' }}{{ bytes(current.size) }}</small>
         </div>
@@ -738,6 +742,41 @@ onBeforeUnmount(() => {
 .lb__album {
   font-size: var(--fs-md);
   font-weight: 700;
+}
+
+/* The first lines only, until tapped. It has a backing of its own, since
+   opened it reaches up over the picture, past the scrim. */
+.lb__info > .lb__text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  max-width: 40em;
+  margin: var(--sp-1) 0 var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-sm);
+  background: var(--chip-media);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  text-align: start;
+  font-size: var(--fs-sm);
+}
+
+/* Opened, the text lifts the details far above where the scrim fades out. */
+.lb__bottom--open {
+  padding-top: var(--sp-3);
+  background: var(--glass);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.lb__info > .lb__text--open {
+  display: block;
+  max-height: 40vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
 }
 
 .lb__saved {
