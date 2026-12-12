@@ -7,11 +7,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 var (
 	userRoutes = []string{
 		"PATCH /api/me", "POST /api/me/password", "GET /api/saved", "PUT /api/saved/x", "DELETE /api/saved/x", "GET /api/feed",
+		"POST /api/seen", "GET /api/history", "DELETE /api/history",
 		"GET /api/albums", "GET /api/albums/random", "GET /api/albums/x", "GET /media/x/thumb", "GET /media/x/view", "GET /media/x/orig",
 	}
 	adminRoutes = []string{
@@ -141,6 +143,7 @@ func leaks(t *testing.T, s *testSite, as, room string) (found []string) {
 	}
 	get("/api/session")
 	get("/api/saved")
+	get("/api/history")
 	get("/api/feed?limit=200")
 	get("/api/feed?limit=200&cursor=2026-01-01.1.0")
 	for _, sort := range []string{"recent", "popular", "name", "size"} {
@@ -255,5 +258,44 @@ func TestHeartsBelongToTheAccount(t *testing.T) {
 	do(s.as("friend"), "DELETE", "/api/saved/"+album.Media[1].ID, "")
 	if u := s.user("friend"); len(u.Saved) != 1 || len(u.Liked) != 1 || len(s.source.likes) != 0 {
 		t.Errorf("%v %v, %d more likes", u.Saved, u.Liked, len(s.source.likes))
+	}
+}
+
+// --- history ------------------------------------------------------------------
+
+func TestHistoryKeepsToWhatTheAccountMaySee(t *testing.T) {
+	s := site(t)
+	safe := s.store.Snapshot().Safe().Albums[0].Media
+	secret := s.store.Snapshot().NSFW().Albums[0].Media[0]
+	body := fmt.Sprintf(`{"ids":[%q,%q,%q,"made-up"]}`, safe[0].ID, secret.ID, safe[1].ID)
+	for _, as := range []string{"friend", "bold"} {
+		if w := do(s.as(as), "POST", "/api/seen", body); w.Code != 204 {
+			t.Fatalf("%s: %d", as, w.Code)
+		}
+	}
+	var page struct {
+		Items []struct {
+			ID     string    `json:"id"`
+			SeenAt time.Time `json:"seen_at"`
+		}
+		Total int
+	}
+	json.Unmarshal(do(s.as("friend"), "GET", "/api/history", "").Body.Bytes(), &page)
+	if page.Total != 2 || page.Items[0].ID != safe[1].ID || page.Items[1].ID != safe[0].ID || page.Items[0].SeenAt.IsZero() {
+		t.Errorf("friend's history: %+v", page)
+	}
+	if found := leaks(t, s, "friend", ""); len(found) > 0 {
+		t.Errorf("it leaks through %v", found)
+	}
+	// Someone allowed sees the NSFW file in its own room only.
+	if body := do(s.as("bold"), "GET", "/api/history", "").Body.String(); strings.Contains(body, secret.ID) {
+		t.Error("NSFW mixed into the regular history")
+	}
+	if body := do(s.as("bold"), "GET", "/api/history?room=nsfw", "").Body.String(); !strings.Contains(body, secret.ID) {
+		t.Error("NSFW history missing from its room")
+	}
+	do(s.as("friend"), "DELETE", "/api/history", "")
+	if body := do(s.as("friend"), "GET", "/api/history", "").Body.String(); !strings.Contains(body, `"total":0`) {
+		t.Errorf("after clearing: %s", body)
 	}
 }

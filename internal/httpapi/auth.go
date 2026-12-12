@@ -361,7 +361,11 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, me account.U
 		fail(w, http.StatusBadRequest, "not your own account")
 		return
 	}
-	done(w, s.Accounts.Delete(r.PathValue("id")))
+	err := s.Accounts.Delete(r.PathValue("id"))
+	if err == nil {
+		s.History.Forget(r.PathValue("id"))
+	}
+	done(w, err)
 }
 
 // syncNow looks for changes without waiting for the next time it is due, such

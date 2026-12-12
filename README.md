@@ -6,7 +6,8 @@ posts from. Pulled into the bot repo as a git submodule under `web/`. The
 dashboard, [`sendmemes-ui`](https://github.com/AaronCheng1996/sendmemes-ui),
 manages the collection; this is for looking at it.
 
-- **Feed** – today's picks, one per screen; swipe for the next
+- **Feed** – today's picks, one per screen; swipe for the next. What you
+  have not seen yet comes first
 - **Albums** – search, sort, folders, a grid or a continuous reader
 - **Accounts** – friends join through an invitation link; each has their own
   hearts
@@ -84,13 +85,14 @@ not.
 phone ── sendmemes-web ─────────── sendmemes-discord-bot ── pCloud
          │  Vue app (web/)          GET /v1/viewer/*
          │  Go server (cmd/, internal/)
-         └─ DATA_DIR: accounts.json, cache (size-limited)
+         └─ DATA_DIR: accounts.json, history.json, cache (size-limited)
 ```
 
 | Path | |
 |---|---|
 | `internal/account` | Accounts, invitations, sessions, hearts |
 | `internal/cache` | Size-limited disk cache |
+| `internal/history` | What each account has looked at lately |
 | `internal/library` | The album list, held in memory; search; the daily feed; the NSFW split |
 | `internal/source` | Where the library comes from: `local` folder or `bot` |
 | `internal/media` | Thumbnails and screen-sized previews |

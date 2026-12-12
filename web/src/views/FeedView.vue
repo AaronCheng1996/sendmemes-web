@@ -8,6 +8,7 @@ import { isSaved, room, toggleSaved } from '../lib/account'
 import { api, mediaUrl, type Media } from '../lib/api'
 import { shortDate, t } from '../lib/i18n'
 import { prefs } from '../lib/prefs'
+import { seenTimer } from '../lib/seen'
 import { isGif, isLong, share, toast, useViewer } from '../lib/ui'
 
 /*
@@ -142,6 +143,11 @@ watch(active, () => {
   paused.value = false
   progress.value = 0
 })
+
+// What stays on screen a moment counts as seen, and tomorrow's feed puts it
+// behind what has not been.
+const noteSeen = seenTimer(() => (running.value ? current.value?.id : undefined))
+watch([current, running], noteSeen)
 
 async function play(v: HTMLVideoElement) {
   try {

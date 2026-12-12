@@ -95,6 +95,11 @@ export interface Status {
   cache: CacheStats[]
 }
 
+/** A file someone has looked at. */
+export interface Seen extends Media {
+  seen_at: string
+}
+
 export type Sort = 'recent' | 'popular' | 'name' | 'size'
 export type Variant = 'thumb' | 'view' | 'orig'
 /** Which half of the library: the ordinary albums, or the NSFW ones. */
@@ -161,6 +166,10 @@ export const api = {
   save: (id: string) => send('PUT', `/api/saved/${id}`),
   unsave: (id: string) => send('DELETE', `/api/saved/${id}`),
   feed: (room: Room, cursor: string, limit: number) => call<FeedPage>(`/api/feed?${query({ room, cursor, limit })}`),
+  /** Files that have been on screen, the most recent last. */
+  seen: (ids: string[]) => send('POST', '/api/seen', { ids }),
+  history: (room: Room, offset: number, limit: number) => call<{ items: Seen[]; total: number }>(`/api/history?${query({ room, offset, limit })}`),
+  forgetHistory: () => send('DELETE', '/api/history'),
   albums: (q: { room: Room; q: string; folder: string; sort: Sort; offset: number; limit: number }) =>
     call<AlbumPage>(`/api/albums?${query(q)}`),
   album: (id: string) => call<AlbumDetail>(`/api/albums/${id}`),

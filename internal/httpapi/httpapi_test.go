@@ -19,6 +19,7 @@ import (
 
 	"github.com/AaronCheng1996/sendmemes-web/internal/account"
 	"github.com/AaronCheng1996/sendmemes-web/internal/cache"
+	"github.com/AaronCheng1996/sendmemes-web/internal/history"
 	"github.com/AaronCheng1996/sendmemes-web/internal/library"
 	"github.com/AaronCheng1996/sendmemes-web/internal/media"
 	"github.com/AaronCheng1996/sendmemes-web/internal/source/local"
@@ -121,7 +122,7 @@ func site(t *testing.T) *testSite {
 	}
 	s := &Server{
 		Accounts: accounts, Store: store, Source: src, Media: media.New(src, thumbs, files),
-		Feed: library.NewFeed(3, time.UTC), NSFWFeed: library.NewFeed(3, time.UTC),
+		Feed: library.NewFeed(3, time.UTC), NSFWFeed: library.NewFeed(3, time.UTC), History: history.Open(filepath.Join(tempDir(t), "history.json"), time.UTC),
 		App: fstest.MapFS{"index.html": {Data: []byte("<app>")}, "assets/a.js": {Data: []byte("js")}},
 	}
 	out := &testSite{s.Handler(), accounts, store, src, map[string]string{}}

@@ -4,6 +4,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useTempl
 import { mediaUrl, type Media } from '../lib/api'
 import { isSaved, toggleSaved } from '../lib/account'
 import { t } from '../lib/i18n'
+import { seenTimer } from '../lib/seen'
 import { bytes, download, isGif, isLong, share } from '../lib/ui'
 import AppIcon from './AppIcon.vue'
 
@@ -230,6 +231,10 @@ function onTap(x: number, y: number) {
 
 // --- life cycle -----------------------------------------------------------------
 
+const open = ref(true)
+const noteSeen = seenTimer(() => (open.value ? current.value?.id : undefined))
+watch(current, noteSeen, { immediate: true })
+
 watch(
   () => props.index,
   async () => {
@@ -256,6 +261,8 @@ onMounted(() => {
   window.addEventListener('resize', onResize)
 })
 onBeforeUnmount(() => {
+  open.value = false
+  noteSeen() // closed before it counted
   document.documentElement.style.overflow = ''
   window.removeEventListener('keydown', onKey)
   window.removeEventListener('resize', onResize)

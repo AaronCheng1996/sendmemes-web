@@ -17,6 +17,7 @@ import (
 	"github.com/AaronCheng1996/sendmemes-web/internal/account"
 	"github.com/AaronCheng1996/sendmemes-web/internal/cache"
 	"github.com/AaronCheng1996/sendmemes-web/internal/config"
+	"github.com/AaronCheng1996/sendmemes-web/internal/history"
 	"github.com/AaronCheng1996/sendmemes-web/internal/httpapi"
 	"github.com/AaronCheng1996/sendmemes-web/internal/library"
 	"github.com/AaronCheng1996/sendmemes-web/internal/media"
@@ -61,6 +62,12 @@ func run() error {
 	}
 	store := library.NewStore(src, filepath.Join(cfg.DataDir, "library.json"), cfg.NSFWFolders)
 	go store.Run(ctx, cfg.SyncInterval)
+	seen := history.Open(filepath.Join(cfg.DataDir, "history.json"), cfg.Location)
+	historySaved := make(chan struct{})
+	go func() {
+		seen.Run(ctx)
+		close(historySaved)
+	}()
 
 	app, err := fs.Sub(web.Dist, "dist")
 	if err != nil {
@@ -68,7 +75,8 @@ func run() error {
 	}
 	api := &httpapi.Server{
 		Accounts: accounts, Store: store, Source: src, Media: media.New(src, thumbs, files),
-		Feed: library.NewFeed(cfg.DailyCount, cfg.Location), NSFWFeed: library.NewFeed(cfg.DailyCount, cfg.Location), App: app,
+		Feed: library.NewFeed(cfg.DailyCount, cfg.Location), NSFWFeed: library.NewFeed(cfg.DailyCount, cfg.Location),
+		History: seen, App: app,
 	}
 	// No write timeout: a paused video may legitimately take hours to send.
 	srv := &http.Server{Handler: api.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
@@ -97,5 +105,6 @@ func run() error {
 	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	<-historySaved
 	return nil
 }

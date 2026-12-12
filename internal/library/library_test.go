@@ -39,9 +39,9 @@ func ids(p FeedPage) []string {
 
 func TestFeedIsStableWithinADayAndChangesBetweenDays(t *testing.T) {
 	snap := sample(40, 5)
-	a := ids(fixedFeed(30, "2026-12-11").Page(snap, "", 30))
-	b := ids(fixedFeed(30, "2026-12-11").Page(snap, "", 30)) // another process, same day
-	c := ids(fixedFeed(30, "2026-12-12").Page(snap, "", 30))
+	a := ids(fixedFeed(30, "2026-12-11").Page(snap, "", 30, nil))
+	b := ids(fixedFeed(30, "2026-12-11").Page(snap, "", 30, nil)) // another process, same day
+	c := ids(fixedFeed(30, "2026-12-12").Page(snap, "", 30, nil))
 	if fmt.Sprint(a) != fmt.Sprint(b) {
 		t.Fatal("same day gave different picks")
 	}
@@ -52,7 +52,7 @@ func TestFeedIsStableWithinADayAndChangesBetweenDays(t *testing.T) {
 
 func TestDailyPicksComeFromDifferentAlbums(t *testing.T) {
 	seen := map[string]bool{}
-	for _, m := range fixedFeed(30, "2026-12-11").Page(sample(40, 50), "", 30).Items {
+	for _, m := range fixedFeed(30, "2026-12-11").Page(sample(40, 50), "", 30, nil).Items {
 		if seen[m.AlbumID] {
 			t.Fatalf("album %s picked twice", m.AlbumID)
 		}
@@ -65,7 +65,7 @@ func TestFeedCoversEverythingOnceThenLoops(t *testing.T) {
 	f := fixedFeed(10, "2026-12-11")
 	seen, cursor := map[string]int{}, ""
 	for range 3 {
-		p := f.Page(snap, cursor, 7)
+		p := f.Page(snap, cursor, 7, nil)
 		for _, id := range ids(p) {
 			seen[id]++
 		}
@@ -74,21 +74,21 @@ func TestFeedCoversEverythingOnceThenLoops(t *testing.T) {
 	if len(seen) != 21 {
 		t.Fatalf("one round showed %d distinct files, want 21", len(seen))
 	}
-	if p := f.Page(snap, cursor, 5); len(p.Items) != 5 || p.Daily != 10 {
+	if p := f.Page(snap, cursor, 5, nil); len(p.Items) != 5 || p.Daily != 10 {
 		t.Fatalf("second round = %d items, daily %d", len(p.Items), p.Daily)
 	}
 }
 
 func TestFeedSurvivesEmptyLibraryAndRemovedFiles(t *testing.T) {
 	f := fixedFeed(10, "2026-12-11")
-	if p := f.Page(sample(0, 0), "", 10); len(p.Items) != 0 || p.Next != "" {
+	if p := f.Page(sample(0, 0), "", 10, nil); len(p.Items) != 0 || p.Next != "" {
 		t.Fatalf("empty library gave %+v", p)
 	}
-	f.Page(sample(5, 5), "", 10) // freezes the day's order
-	if p := f.Page(sample(1, 1), "", 10); len(p.Items) == 0 || p.Items[0].ID != "a0-0" {
+	f.Page(sample(5, 5), "", 10, nil) // freezes the day's order
+	if p := f.Page(sample(1, 1), "", 10, nil); len(p.Items) == 0 || p.Items[0].ID != "a0-0" {
 		t.Fatalf("after removals: %v", ids(p))
 	}
-	if p := f.Page(sample(0, 0), "", 10); len(p.Items) != 0 {
+	if p := f.Page(sample(0, 0), "", 10, nil); len(p.Items) != 0 {
 		t.Fatal("removed files are still served")
 	}
 }
@@ -191,5 +191,94 @@ func TestFailedSyncIsRetriedSooner(t *testing.T) {
 	}
 	if got := retryIn(1, 5*time.Second); got != 5*time.Second {
 		t.Errorf("a short interval is not waited out: %v", got)
+	}
+}
+
+// seer is a viewer whose history is a map from id to when it was seen.
+func seer(id string, seen map[string]time.Time) *Viewer {
+	return &Viewer{ID: id, SeenBefore: func(cutoff time.Time) func(string) time.Time {
+		return func(id string) time.Time {
+			if at := seen[id]; at.Before(cutoff) {
+				return at
+			}
+			return time.Time{}
+		}
+	}}
+}
+
+func TestSomeoneWithNoHistoryGetsTheSharedFeed(t *testing.T) {
+	snap := sample(10, 5)
+	shared := ids(fixedFeed(5, "2026-12-11").Page(snap, "", 50, nil))
+	if got := ids(fixedFeed(5, "2026-12-11").Page(snap, "", 50, seer("u", nil))); fmt.Sprint(got) != fmt.Sprint(shared) {
+		t.Fatal("an empty history changed the order")
+	}
+	if got := ids(fixedFeed(5, "2026-12-11").Page(snap, "", 50, &Viewer{ID: "v"})); fmt.Sprint(got) != fmt.Sprint(shared) {
+		t.Fatal("a viewer without a history changed the order")
+	}
+}
+
+func TestUnseenFilesComeFirst(t *testing.T) {
+	snap := sample(10, 5) // 50 files
+	f := fixedFeed(5, "2026-12-11")
+	shared := ids(f.Page(snap, "", 50, nil))
+
+	// Seen before today: the shared picks, and 20 more, at different times.
+	day := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	seen := map[string]time.Time{}
+	for i, id := range shared[:25] {
+		seen[id] = day.Add(time.Duration(25-i) * time.Hour) // the first seen most recently
+	}
+	mine := ids(f.Page(snap, "", 50, seer("u", seen)))
+	if len(mine) != 50 {
+		t.Fatalf("%d files", len(mine))
+	}
+	for i, id := range mine[:25] {
+		if _, ok := seen[id]; ok {
+			t.Fatalf("seen file %s at %d, before unseen ones", id, i)
+		}
+	}
+	for i := 26; i < 50; i++ {
+		if !seen[mine[i-1]].Before(seen[mine[i]]) {
+			t.Fatalf("seen files not oldest first at %d", i)
+		}
+	}
+	// The picks still come one per album.
+	albums := map[string]bool{}
+	for _, m := range f.Page(snap, "", 5, seer("u", seen)).Items {
+		if albums[m.AlbumID] {
+			t.Fatal("two picks from one album")
+		}
+		albums[m.AlbumID] = true
+	}
+}
+
+func TestTodaysViewsDoNotMoveTodaysFeed(t *testing.T) {
+	snap := sample(10, 5)
+	f := fixedFeed(5, "2026-12-11")
+	seen := map[string]time.Time{}
+	before := ids(f.Page(snap, "", 50, seer("u", seen)))
+	for _, id := range before[:10] {
+		seen[id] = f.now() // looked at this morning
+	}
+	if after := ids(fixedFeed(5, "2026-12-11").Page(snap, "", 50, seer("u", seen))); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Fatal("what was seen today reordered today's feed")
+	}
+	tomorrow := ids(fixedFeed(5, "2026-12-12").Page(snap, "", 50, seer("u", seen)))
+	for _, id := range tomorrow[:40] {
+		if _, ok := seen[id]; ok {
+			t.Fatal("tomorrow's feed puts today's files before unseen ones")
+		}
+	}
+}
+
+func TestPicksAreTheStartOfTheFeed(t *testing.T) {
+	snap := sample(10, 5)
+	f := fixedFeed(4, "2026-12-11")
+	var picks []string
+	for _, m := range f.Picks(snap, nil) {
+		picks = append(picks, m.ID)
+	}
+	if got := ids(f.Page(snap, "", 4, nil)); fmt.Sprint(got) != fmt.Sprint(picks) {
+		t.Fatalf("picks %v, feed %v", picks, got)
 	}
 }

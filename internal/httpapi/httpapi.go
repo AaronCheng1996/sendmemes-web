@@ -19,6 +19,7 @@ import (
 
 	"github.com/AaronCheng1996/sendmemes-web/internal/account"
 	"github.com/AaronCheng1996/sendmemes-web/internal/cache"
+	"github.com/AaronCheng1996/sendmemes-web/internal/history"
 	"github.com/AaronCheng1996/sendmemes-web/internal/library"
 	"github.com/AaronCheng1996/sendmemes-web/internal/media"
 )
@@ -31,6 +32,7 @@ type Server struct {
 	Media    *media.Service
 	Feed     *library.Feed
 	NSFWFeed *library.Feed
+	History  *history.Store
 	App      fs.FS // the built web app
 
 	appFiles sync.Map // name -> appFile
@@ -62,6 +64,9 @@ func (s *Server) Handler() http.Handler {
 	user("PUT /api/saved/{id}", s.save)
 	user("DELETE /api/saved/{id}", s.unsave)
 	user("GET /api/feed", s.feed)
+	user("POST /api/seen", s.seen)
+	user("GET /api/history", s.history)
+	user("DELETE /api/history", s.forgetHistory)
 	user("GET /api/albums", s.albums)
 	user("GET /api/albums/random", s.randomAlbum)
 	user("GET /api/albums/{id}", s.album)
@@ -195,8 +200,59 @@ func (s *Server) feed(w http.ResponseWriter, r *http.Request, u account.User) {
 	if !ok {
 		return
 	}
-	p := rm.feed.Page(rm.snap, r.URL.Query().Get("cursor"), intParam(r, "limit", 12, 200))
+	p := rm.feed.Page(rm.snap, r.URL.Query().Get("cursor"), intParam(r, "limit", 12, 200), s.viewer(u))
 	reply(w, map[string]any{"date": p.Date, "daily": p.Daily, "items": toMediaList(rm.snap, p.Items), "next": p.Next})
+}
+
+// viewer is u as the feed sees them: someone who would rather meet what they
+// have not seen yet.
+func (s *Server) viewer(u account.User) *library.Viewer {
+	return &library.Viewer{ID: u.ID, SeenBefore: func(cutoff time.Time) func(string) time.Time {
+		return s.History.SeenBefore(u.ID, cutoff)
+	}}
+}
+
+// seen records files that have been on u's screen, the most recent last.
+func (s *Server) seen(w http.ResponseWriter, r *http.Request, u account.User) {
+	var in struct {
+		IDs []string `json:"ids"`
+	}
+	if !read(w, r, &in) {
+		return
+	}
+	ids := make([]string, 0, len(in.IDs))
+	for _, id := range in.IDs[:min(len(in.IDs), 200)] {
+		if _, m := s.findMedia(u, id); m != nil {
+			ids = append(ids, m.ID)
+		}
+	}
+	s.History.Add(u.ID, ids)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// history lists what u has looked at lately, in one room, most recent first.
+func (s *Server) history(w http.ResponseWriter, r *http.Request, u account.User) {
+	rm, ok := s.room(w, r, u)
+	if !ok {
+		return
+	}
+	entries := s.History.Recent(u.ID, func(id string) bool { return rm.snap.Media(id) != nil })
+	offset := min(intParam(r, "offset", 0, 1<<30), len(entries))
+	limit := max(1, intParam(r, "limit", 60, 200))
+	type item struct {
+		mediaJSON
+		SeenAt time.Time `json:"seen_at"`
+	}
+	items := make([]item, 0, limit)
+	for _, e := range entries[offset:min(offset+limit, len(entries))] {
+		items = append(items, item{toMedia(rm.snap, rm.snap.Media(e.ID)), e.At})
+	}
+	reply(w, map[string]any{"items": items, "total": len(entries)})
+}
+
+func (s *Server) forgetHistory(w http.ResponseWriter, _ *http.Request, u account.User) {
+	s.History.Forget(u.ID)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) albums(w http.ResponseWriter, r *http.Request, u account.User) {
