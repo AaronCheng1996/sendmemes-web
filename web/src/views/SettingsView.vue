@@ -5,7 +5,7 @@ import AppIcon from '../components/AppIcon.vue'
 import { forgetPictures, loadMe, me, signOut } from '../lib/account'
 import { api } from '../lib/api'
 import { lang, msg, t, type LangChoice } from '../lib/i18n'
-import { prefs } from '../lib/prefs'
+import { prefs, SLIDE_SECONDS } from '../lib/prefs'
 import { checkPush, disablePush, enablePush, pushState, testPush, updatePush, type PushState } from '../lib/push'
 import { bytes, toast } from '../lib/ui'
 
@@ -143,6 +143,12 @@ const LANGS: { value: LangChoice; label: string }[] = [
       <h2>{{ t('Playing') }}</h2>
       <label class="row"><span>{{ t('Move on to the next one by itself') }}</span><input v-model="prefs.auto.value" type="checkbox" /></label>
       <label class="row"><span>{{ t('Start videos muted') }}</span><input v-model="prefs.muted.value" type="checkbox" /></label>
+      <label class="row">
+        <span>{{ t('Slideshow: seconds per picture') }}</span>
+        <select v-model="prefs.slideSeconds.value" class="chip">
+          <option v-for="s in SLIDE_SECONDS" :key="s" :value="s">{{ t('{n} s', { n: s }) }}</option>
+        </select>
+      </label>
       <label class="row">
         <span>{{ t('Language') }}</span>
         <select v-model="prefs.lang.value" class="chip">

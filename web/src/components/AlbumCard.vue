@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 
-import { mediaUrl, type Album } from '../lib/api'
+import { mediaUrl, type Album, type Progress } from '../lib/api'
 import { ago } from '../lib/i18n'
 import AppIcon from './AppIcon.vue'
 
-const props = defineProps<{ album: Album }>()
+/** With progress, it is an album to carry on with: how far, and when it was left. */
+const props = defineProps<{ album: Album; progress?: Progress }>()
 const state = ref<'loading' | 'ok' | 'broken'>(props.album.cover ? 'loading' : 'broken')
 const isNew = computed(() => Date.now() - new Date(props.album.updated_at).getTime() < 3 * 86_400_000)
 </script>
@@ -16,10 +17,12 @@ const isNew = computed(() => Date.now() - new Date(props.album.updated_at).getTi
       <img v-if="album.cover && state !== 'broken'" :src="mediaUrl(album.cover, 'thumb')" alt="" loading="lazy" decoding="async" @load="state = 'ok'" @error="state = 'broken'" />
       <AppIcon v-else name="albums" :size="36" />
       <span v-if="isNew" class="card__new">NEW</span>
-      <span class="card__count">{{ album.count }}</span>
+      <span class="card__count">{{ progress ? `${progress.index + 1} / ${progress.count}` : album.count }}</span>
+      <div v-if="progress" class="card__progress"><i :style="{ transform: `scaleX(${(progress.index + 1) / progress.count})` }" /></div>
     </div>
     <div class="card__name">{{ album.name }}</div>
-    <div class="card__meta">{{ ago(album.updated_at) }}<template v-if="album.likes"> · ♥ {{ album.likes }}</template></div>
+    <div v-if="progress" class="card__meta">{{ ago(progress.at) }}</div>
+    <div v-else class="card__meta">{{ ago(album.updated_at) }}<template v-if="album.likes"> · ♥ {{ album.likes }}</template></div>
   </RouterLink>
 </template>
 
@@ -77,6 +80,21 @@ const isNew = computed(() => Date.now() - new Date(props.album.updated_at).getTi
   bottom: var(--sp-2);
   background: var(--chip-media);
   color: var(--on-media);
+  font-variant-numeric: tabular-nums;
+}
+
+.card__progress {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: var(--chip-media);
+}
+
+.card__progress i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left;
 }
 
 .card__name {

@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 	"github.com/AaronCheng1996/sendmemes-web/internal/history"
 	"github.com/AaronCheng1996/sendmemes-web/internal/library"
 	"github.com/AaronCheng1996/sendmemes-web/internal/media"
+	"github.com/AaronCheng1996/sendmemes-web/internal/progress"
 	"github.com/AaronCheng1996/sendmemes-web/internal/push"
 	"github.com/AaronCheng1996/sendmemes-web/internal/warm"
 )
@@ -35,6 +37,7 @@ type Server struct {
 	Feed     *library.Feed
 	NSFWFeed *library.Feed
 	History  *history.Store
+	Progress *progress.Store
 	Warm     *warm.Warmer  // nil when warming the cache is turned off
 	Push     *push.Service // nil when notifications are turned off
 	App      fs.FS         // the built web app
@@ -74,6 +77,10 @@ func (s *Server) Handler() http.Handler {
 	user("GET /api/albums", s.albums)
 	user("GET /api/albums/random", s.randomAlbum)
 	user("GET /api/albums/{id}", s.album)
+	user("GET /api/progress", s.resume)
+	user("PUT /api/progress/{album}", s.setProgress)
+	user("POST /api/progress/{album}", s.setProgress) // a beacon, sent as the page is hidden
+	user("DELETE /api/progress/{album}", s.clearProgress)
 	user("GET /media/{id}/{variant}", s.media)
 	user("GET /api/push", s.pushKey)
 	user("POST /api/push", s.subscribe)
@@ -287,10 +294,98 @@ func (s *Server) album(w http.ResponseWriter, r *http.Request, u account.User) {
 	for i := range a.Media {
 		list = append(list, toMedia(snap, &a.Media[i]))
 	}
+	var left *progressJSON
+	if e, ok := s.Progress.Get(u.ID, a.ID); ok {
+		if p, ok := whereLeft(a, e); ok {
+			left = &p
+		}
+	}
 	reply(w, struct {
 		albumJSON
-		Media []mediaJSON `json:"media"`
-	}{toAlbum(snap, a), list})
+		Media    []mediaJSON   `json:"media"`
+		Progress *progressJSON `json:"progress"`
+	}{toAlbum(snap, a), list, left})
+}
+
+// --- where each album was left ------------------------------------------------
+
+type progressJSON struct {
+	Media string    `json:"media"`
+	Index int       `json:"index"` // from 0
+	Count int       `json:"count"`
+	At    time.Time `json:"at"`
+}
+
+// whereLeft is e as the album is now, since files may have come or gone
+// since it was recorded. It is not there if the file it names is gone.
+func whereLeft(a *library.Album, e progress.Entry) (progressJSON, bool) {
+	i := indexOf(a, e.Media)
+	if i < 0 {
+		return progressJSON{}, false
+	}
+	return progressJSON{Media: e.Media, Index: i, Count: len(a.Media), At: e.At}, true
+}
+
+func indexOf(a *library.Album, media string) int {
+	return slices.IndexFunc(a.Media, func(m library.Media) bool { return m.ID == media })
+}
+
+// setProgress records the file u is on in an album. As the page is hidden,
+// the app sends it with a beacon, which is a POST with a plain text body.
+func (s *Server) setProgress(w http.ResponseWriter, r *http.Request, u account.User) {
+	_, a := s.findAlbum(u, r.PathValue("album"))
+	if a == nil {
+		fail(w, http.StatusNotFound, "album not found")
+		return
+	}
+	var in struct {
+		Media string `json:"media"`
+	}
+	if !read(w, r, &in) {
+		return
+	}
+	i := indexOf(a, in.Media)
+	if i < 0 {
+		fail(w, http.StatusBadRequest, "not in this album")
+		return
+	}
+	s.Progress.Set(u.ID, progress.Entry{Album: a.ID, Media: in.Media, Index: i, Count: len(a.Media)})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// clearProgress forgets where u left an album: starting over.
+func (s *Server) clearProgress(w http.ResponseWriter, r *http.Request, u account.User) {
+	s.Progress.Clear(u.ID, r.PathValue("album"))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// resume lists the albums u has started and not finished, in one room, the
+// most recently looked at first.
+func (s *Server) resume(w http.ResponseWriter, r *http.Request, u account.User) {
+	rm, ok := s.room(w, r, u)
+	if !ok {
+		return
+	}
+	limit := max(1, intParam(r, "limit", 20, progress.Limit))
+	type item struct {
+		albumJSON
+		Progress progressJSON `json:"progress"`
+	}
+	items := make([]item, 0, limit)
+	for _, e := range s.Progress.Recent(u.ID) {
+		a := rm.snap.Album(e.Album)
+		if a == nil {
+			continue // in the other room, or gone
+		}
+		p, ok := whereLeft(a, e)
+		if !ok || p.Index >= p.Count-1 {
+			continue // the file is gone, or the album was seen to the end
+		}
+		if items = append(items, item{toAlbum(rm.snap, a), p}); len(items) == limit {
+			break
+		}
+	}
+	reply(w, map[string]any{"items": items})
 }
 
 func (s *Server) randomAlbum(w http.ResponseWriter, r *http.Request, u account.User) {

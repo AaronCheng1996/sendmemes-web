@@ -16,6 +16,8 @@ const PATHS = {
   share: 'M12 15V4M8 8l4-4 4 4M5 13v6h14v-6',
   download: 'M12 4v11M8 11l4 4 4-4M5 19h14',
   play: 'M8 5l11 7-11 7z',
+  pause: 'M7 5h3v14H7zM14 5h3v14h-3z',
+  loop: 'M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4',
   volume: 'M4 9h4l5-4v14l-5-4H4zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11',
   mute: 'M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6',
   auto: 'M4 5l7 7-7 7zM13 5l7 7-7 7z',

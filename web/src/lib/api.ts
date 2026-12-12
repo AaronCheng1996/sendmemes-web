@@ -26,6 +26,24 @@ export interface Album {
 
 export interface AlbumDetail extends Album {
   media: Media[]
+  /** Where this account left the album, or null. */
+  progress: Progress | null
+}
+
+/** Where an account left an album, as the album is now. */
+export interface Progress {
+  /** The file it was on. */
+  media: string
+  /** That file's place in the album, from 0. */
+  index: number
+  /** The album's size. */
+  count: number
+  at: string
+}
+
+/** An album started and not finished. */
+export interface Resume extends Album {
+  progress: Progress
 }
 
 export interface FeedPage {
@@ -222,6 +240,10 @@ export const api = {
     call<AlbumPage>(`/api/albums?${query(q)}`),
   album: (id: string) => call<AlbumDetail>(`/api/albums/${id}`),
   randomAlbum: (room: Room) => call<{ id: string }>(`/api/albums/random?${query({ room })}`),
+  /** Albums started and not finished, the most recently looked at first. */
+  progress: (room: Room) => call<{ items: Resume[] }>(`/api/progress?${query({ room })}`),
+  setProgress: (album: string, media: string) => send('PUT', progressPath(album), { media }),
+  clearProgress: (album: string) => send('DELETE', progressPath(album)),
 
   /** The key to subscribe with; empty when the server has notifications off. */
   pushKey: () => call<{ key: string }>('/api/push'),
@@ -241,6 +263,8 @@ export const admin = {
   sync: () => send('POST', '/api/admin/sync'),
   warm: () => send('POST', '/api/admin/warm'),
 }
+
+export const progressPath = (album: string) => `/api/progress/${encodeURIComponent(album)}`
 
 export function mediaUrl(m: Media, variant: Variant): string {
   return `/media/${m.id}/${variant}?v=${m.v}`

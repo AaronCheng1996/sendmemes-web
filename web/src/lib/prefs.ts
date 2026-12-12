@@ -28,6 +28,9 @@ function stored<T>(key: string, fallback: T): Ref<T> {
   return r
 }
 
+/** Seconds a slideshow stays on a picture. */
+export const SLIDE_SECONDS = [3, 6, 10, 15] as const
+
 export const prefs = {
   /** 'auto' follows the device. */
   lang: stored<LangChoice>('lang', 'auto'),
@@ -40,4 +43,8 @@ export const prefs = {
   nsfwFeed: stored('nsfw-feed', { date: '', index: 0 }),
   /** Notifications on this device also count new NSFW files. */
   pushNSFW: stored('push-nsfw', false),
+  /** One of SLIDE_SECONDS. */
+  slideSeconds: stored<number>('slide-seconds', 6),
+  slideShuffle: stored('slide-shuffle', false),
+  slideLoop: stored('slide-loop', false),
 }

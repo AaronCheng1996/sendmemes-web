@@ -9,6 +9,9 @@ manages the collection; this is for looking at it.
 - **Feed** – today's picks, one per screen; swipe for the next. What you
   have not seen yet comes first
 - **Albums** – search, sort, folders, a grid or a continuous reader
+- **Carrying on** – each account's albums remember where it left them, and
+  Albums starts with those it has not finished. Any album plays as a
+  slideshow, full screen where the browser allows
 - **Accounts** – friends join through an invitation link; each has their own
   hearts
 - **NSFW apart** – those albums exist only for accounts you allow, and even then
@@ -90,7 +93,7 @@ not.
 phone ── sendmemes-web ─────────── sendmemes-discord-bot ── pCloud
          │  Vue app (web/)          GET /v1/viewer/*
          │  Go server (cmd/, internal/)
-         └─ DATA_DIR: accounts.json, history.json, push.json, cache (size-limited)
+         └─ DATA_DIR: accounts.json, history.json, progress.json, push.json, cache (size-limited)
 ```
 
 | Path | |
@@ -98,6 +101,7 @@ phone ── sendmemes-web ─────────── sendmemes-discord-b
 | `internal/account` | Accounts, invitations, sessions, hearts |
 | `internal/cache` | Size-limited disk cache |
 | `internal/history` | What each account has looked at lately |
+| `internal/progress` | Where each account left each album |
 | `internal/library` | The album list, held in memory; search; the daily feed; the NSFW split |
 | `internal/warm` | Fetching what people are about to look at into the cache |
 | `internal/push` | Web Push: the devices that opted in, and what each is told after a sync |

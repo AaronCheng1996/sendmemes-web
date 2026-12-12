@@ -367,6 +367,7 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, me account.U
 	err := s.Accounts.Delete(r.PathValue("id"))
 	if err == nil {
 		s.History.Forget(r.PathValue("id"))
+		s.Progress.Forget(r.PathValue("id"))
 		if s.Push != nil {
 			s.Push.ForgetUser(r.PathValue("id"))
 		}

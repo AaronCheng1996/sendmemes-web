@@ -22,6 +22,7 @@ import (
 	"github.com/AaronCheng1996/sendmemes-web/internal/history"
 	"github.com/AaronCheng1996/sendmemes-web/internal/library"
 	"github.com/AaronCheng1996/sendmemes-web/internal/media"
+	"github.com/AaronCheng1996/sendmemes-web/internal/progress"
 	"github.com/AaronCheng1996/sendmemes-web/internal/push"
 	"github.com/AaronCheng1996/sendmemes-web/internal/source/local"
 )
@@ -46,6 +47,7 @@ type testSite struct {
 	accounts *account.Store
 	store    *library.Store
 	source   *likeSource
+	progress *progress.Store
 	sessions map[string]string
 }
 
@@ -88,7 +90,7 @@ func (s *likeSource) Like(_ context.Context, albumID string) error {
 
 // site runs a server over a small library: an ordinary picture, a large one,
 // a long strip, a broken one, a video too big for the cache, and an NSFW
-// album. Its accounts are an admin, a friend, one who may see NSFW but does
+// album of two. Its accounts are an admin, a friend, one who may see NSFW but does
 // not want to ("shy"), and one who does ("bold").
 func site(t *testing.T) *testSite {
 	t.Helper()
@@ -96,7 +98,7 @@ func site(t *testing.T) *testSite {
 	for name, body := range map[string][]byte{
 		"Crawler/Cats/small.jpg": picture(200, 100), "Crawler/Cats/large.jpg": largePicture(), "Crawler/Cats/strip.jpg": picture(400, 4000),
 		"Crawler/Cats/broken.jpg": []byte("not a picture"), "Crawler/Cats/clip.mp4": bytes.Repeat([]byte("0123456789"), 1000),
-		"Crawler/Cats/huge.mp4": make([]byte, 11<<20), "Hush/Night/secret.jpg": picture(50, 50),
+		"Crawler/Cats/huge.mp4": make([]byte, 11<<20), "Hush/Night/secret.jpg": picture(50, 50), "Hush/Night/secret2.jpg": picture(50, 50),
 	} {
 		file := filepath.Join(root, filepath.FromSlash(name))
 		os.MkdirAll(filepath.Dir(file), 0o755)
@@ -124,10 +126,10 @@ func site(t *testing.T) *testSite {
 	s := &Server{
 		Accounts: accounts, Store: store, Source: src, Media: media.New(src, thumbs, files),
 		Feed: library.NewFeed(3, time.UTC), NSFWFeed: library.NewFeed(3, time.UTC), History: history.Open(filepath.Join(tempDir(t), "history.json"), time.UTC),
-		Push: push.Open(filepath.Join(tempDir(t), "push.json"), accounts, ""),
+		Progress: progress.Open(filepath.Join(tempDir(t), "progress.json")), Push: push.Open(filepath.Join(tempDir(t), "push.json"), accounts, ""),
 		App: fstest.MapFS{"index.html": {Data: []byte("<app>")}, "assets/a.js": {Data: []byte("js")}},
 	}
-	out := &testSite{s.Handler(), accounts, store, src, map[string]string{}}
+	out := &testSite{s.Handler(), accounts, store, src, s.Progress, map[string]string{}}
 	for name, in := range map[string]account.Invite{"admin": {Admin: true}, "friend": {}, "shy": {NSFW: true}, "bold": {NSFW: true}} {
 		_, invite, _ := accounts.Invite(in)
 		if out.sessions[name], err = accounts.Join(invite, name, "password"); err != nil {

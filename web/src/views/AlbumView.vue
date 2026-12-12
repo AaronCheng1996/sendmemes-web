@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import AppIcon from '../components/AppIcon.vue'
 import MediaGrid from '../components/MediaGrid.vue'
 import MediaViewer from '../components/MediaViewer.vue'
-import { api, mediaUrl, type AlbumDetail } from '../lib/api'
+import { api, mediaUrl, type AlbumDetail, type Media, type Progress } from '../lib/api'
 import { ago, t } from '../lib/i18n'
+import { forgetProgress, markProgress, progressSent } from '../lib/progress'
+import { dwellTimer } from '../lib/seen'
 import { toast, useViewer } from '../lib/ui'
 
 const route = useRoute()
@@ -18,6 +20,10 @@ const error = ref('')
 /** Comics open as a strip to scroll through; everything else as a grid. */
 const reader = ref(false)
 const kind = ref<'' | 'image' | 'video'>('')
+/** Where this account left the album, kept up to date as it looks on. */
+const progress = ref<Progress | null>(null)
+/** The viewer opens as a slideshow. */
+const playOnOpen = ref(false)
 
 const items = computed(() => album.value?.media.filter((m) => !kind.value || m.kind === kind.value) ?? [])
 const videos = computed(() => album.value?.media.filter((m) => m.kind === 'video').length ?? 0)
@@ -25,8 +31,11 @@ const videos = computed(() => album.value?.media.filter((m) => m.kind === 'video
 async function load() {
   error.value = ''
   try {
-    album.value = await api.album(String(route.params.id))
-    reader.value = album.value.mode === 'Order'
+    await progressSent() // coming straight back should find it where it was just left
+    const a = await api.album(String(route.params.id))
+    album.value = a
+    progress.value = a.progress
+    reader.value = a.mode === 'Order'
   } catch (err) {
     error.value = (err as Error).message
   }
@@ -45,13 +54,178 @@ async function surprise() {
     toast((err as Error).message)
   }
 }
+
+// --- carrying on ------------------------------------------------------------------
+
+/** Where to carry on from; not the last file, after which there is nothing left. */
+const resumeAt = computed(() => {
+  const p = progress.value
+  return p && p.index < p.count - 1 ? p : null
+})
+
+/** Notes that the account is at m: in the viewer, or at the top of the strip. */
+function record(m: Media) {
+  const a = album.value
+  const index = a?.media.findIndex((x) => x.id === m.id) ?? -1
+  if (!a || index < 0) return
+  markProgress(a.id, m.id)
+  progress.value = { media: m.id, index, count: a.media.length, at: new Date().toISOString() }
+}
+
+/** The place of a file among those shown, dropping the filter if it hides the file. */
+function place(media: string): number {
+  if (kind.value && !items.value.some((m) => m.id === media)) kind.value = ''
+  return Math.max(0, items.value.findIndex((m) => m.id === media))
+}
+
+/** Opens the viewer at i, or in the strip scrolls there. */
+async function show(i: number, play = false) {
+  if (!items.value[i]) return
+  if (reader.value && !play) {
+    await nextTick() // the strip may still show a filter that place() has just dropped
+    return scrollToItem(i)
+  }
+  playOnOpen.value = play
+  viewer.open(i)
+}
+watch(viewer.index, (i) => i < 0 && (playOnOpen.value = false))
+
+function carryOn() {
+  if (resumeAt.value) void show(place(resumeAt.value.media))
+}
+
+function startOver() {
+  const a = album.value
+  if (!a) return
+  progress.value = null
+  forgetProgress(a.id).catch((err: Error) => toast(err.message))
+  void show(0)
+}
+
+/** A slideshow from where the strip is, else from where it was left, else from the start. */
+function play() {
+  if (reader.value && moved && top.value >= 0) void show(top.value, true)
+  else void show(resumeAt.value ? place(resumeAt.value.media) : 0, true)
+}
+
+// --- the strip ----------------------------------------------------------------------
+
+const bar = useTemplateRef<HTMLElement>('bar')
+const strip = useTemplateRef<HTMLElement>('strip')
+const stripEnd = useTemplateRef<HTMLElement>('stripEnd')
+/** The item at the top of the strip, -1 while unknown. */
+const top = ref(-1)
+/**
+ * The strip has been moved since it appeared. Where it first stands is only
+ * where opening the album put it, which must not overwrite where it was left.
+ */
+let moved = false
+let observers: IntersectionObserver[] = []
+
+function watchStrip() {
+  observers.forEach((o) => o.disconnect())
+  observers = []
+  top.value = -1
+  const el = strip.value
+  if (!el || !stripEnd.value) return
+  const near = new Set<number>()
+  let atEnd = false
+  const update = () => {
+    if (atEnd) top.value = items.value.length - 1
+    else if (near.size) top.value = Math.min(...near)
+  }
+  // An item is current once it is in the upper part of the screen, a little
+  // below the bar: the end of the one before peeking out from under it does
+  // not count.
+  const below = (bar.value?.offsetHeight ?? 56) + Math.round(window.innerHeight * 0.1)
+  const band = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) {
+        const i = Number((e.target as HTMLElement).dataset.i)
+        if (e.isIntersecting) near.add(i)
+        else near.delete(i)
+      }
+      update()
+    },
+    { rootMargin: `-${below}px 0px -60% 0px` },
+  )
+  // The end of the strip in sight: the last item has been read to its end.
+  const end = new IntersectionObserver(
+    (entries) => {
+      atEnd = entries.some((e) => e.isIntersecting)
+      update()
+    },
+    { rootMargin: '0px 0px -64px 0px' },
+  )
+  for (const child of el.children) band.observe(child)
+  end.observe(stripEnd.value)
+  observers = [band, end]
+}
+
+watch(reader, () => (moved = false))
+watch(
+  [reader, items],
+  async () => {
+    await nextTick()
+    watchStrip()
+  },
+  { flush: 'post' },
+)
+
+const noteTop = dwellTimer(
+  () => (reader.value && moved && viewer.index.value < 0 ? items.value[top.value]?.id : undefined),
+  (id) => {
+    const m = items.value.find((x) => x.id === id)
+    if (m) record(m)
+  },
+)
+watch(top, (i, was) => {
+  if (was >= 0 && i !== was) moved = true
+  noteTop()
+})
+watch(viewer.index, noteTop)
+
+let unpin: (() => void) | undefined
+
+/**
+ * Scrolls the strip to item i. Pictures above it may still be loading and
+ * push it down as they arrive, so it is put back after each, until the reader
+ * takes over or a few seconds have passed.
+ */
+function scrollToItem(i: number) {
+  unpin?.()
+  moved = true
+  const el = strip.value
+  const target = el?.children[i] as HTMLElement | undefined
+  if (!el || !target) return
+  target.scrollIntoView({ block: 'start' })
+  const onLoad = (e: Event) => Number((e.target as HTMLElement).dataset.i) < i && target.scrollIntoView({ block: 'start' })
+  const inputs = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const
+  const stop = () => {
+    el.removeEventListener('load', onLoad, true)
+    inputs.forEach((type) => window.removeEventListener(type, stop))
+    window.clearTimeout(timer)
+    unpin = undefined
+  }
+  const timer = window.setTimeout(stop, 4000)
+  el.addEventListener('load', onLoad, true)
+  inputs.forEach((type) => window.addEventListener(type, stop, { passive: true }))
+  unpin = stop
+}
+
+onBeforeUnmount(() => {
+  unpin?.()
+  observers.forEach((o) => o.disconnect())
+  void progressSent()
+})
 </script>
 
 <template>
   <main class="page">
-    <header class="topbar">
+    <header ref="bar" class="topbar">
       <button class="iconbtn" :aria-label="t('Back')" @click="back"><AppIcon name="back" /></button>
       <span class="gap" />
+      <button v-if="items.length" class="iconbtn" :aria-label="t('Slideshow')" :title="t('Slideshow')" @click="play"><AppIcon name="play" /></button>
       <button class="iconbtn" :aria-label="t('Another album at random')" :title="t('Another album at random')" @click="surprise"><AppIcon name="shuffle" /></button>
       <button v-if="album" class="iconbtn" :aria-label="reader ? t('Grid') : t('Read in a strip')" :title="reader ? t('Grid') : t('Read in a strip')" @click="reader = !reader">
         <AppIcon :name="reader ? 'grid' : 'reader'" />
@@ -73,6 +247,12 @@ async function surprise() {
           <template v-if="album.likes"> · ♥ {{ album.likes }}</template>
           <template v-if="album.folder"> · {{ album.folder }}</template>
         </p>
+        <div v-if="resumeAt" class="resume">
+          <button class="btn btn--primary" @click="carryOn">
+            <AppIcon name="play" :size="18" filled />{{ t('Continue from {at} / {count}', { at: resumeAt.index + 1, count: resumeAt.count }) }}
+          </button>
+          <button class="resume__over" @click="startOver"><AppIcon name="refresh" :size="16" />{{ t('Start over') }}</button>
+        </div>
       </div>
       <div v-if="videos && videos < album.count" class="chips">
         <button v-for="k in ['', 'image', 'video'] as const" :key="k" class="chip" :class="{ 'chip--on': kind === k }" @click="kind = k">
@@ -80,17 +260,30 @@ async function surprise() {
         </button>
       </div>
 
-      <div v-if="reader" class="reader">
-        <template v-for="(m, i) in items" :key="m.id">
-          <video v-if="m.kind === 'video'" :src="mediaUrl(m, 'orig')" :poster="mediaUrl(m, 'thumb')" controls playsinline preload="none" />
-          <img v-else class="reader__wait" :src="mediaUrl(m, 'view')" :alt="m.name" loading="lazy" decoding="async" @load="($event.target as HTMLElement).classList.remove('reader__wait')" @click="viewer.open(i)" />
-        </template>
-      </div>
+      <template v-if="reader">
+        <div ref="strip" class="reader">
+          <template v-for="(m, i) in items" :key="m.id">
+            <video v-if="m.kind === 'video'" :data-i="i" :src="mediaUrl(m, 'orig')" :poster="mediaUrl(m, 'thumb')" controls playsinline preload="none" />
+            <img
+              v-else
+              class="reader__wait"
+              :data-i="i"
+              :src="mediaUrl(m, 'view')"
+              :alt="m.name"
+              loading="lazy"
+              decoding="async"
+              @load="($event.target as HTMLElement).classList.remove('reader__wait')"
+              @click="viewer.open(i)"
+            />
+          </template>
+        </div>
+        <div ref="stripEnd" />
+      </template>
       <MediaGrid v-else :items="items" @open="viewer.open" />
     </template>
 
     <Teleport to="body">
-      <MediaViewer v-if="items[viewer.index.value]" :items="items" :index="viewer.index.value" @close="viewer.close" @move="viewer.move" />
+      <MediaViewer v-if="items[viewer.index.value]" :items="items" :index="viewer.index.value" :play="playOnOpen" @close="viewer.close" @move="viewer.move" @seen="record" />
     </Teleport>
   </main>
 </template>
@@ -126,6 +319,25 @@ async function surprise() {
   font-weight: 700;
 }
 
+.resume {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  margin-top: var(--sp-3);
+}
+
+.resume__over {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: var(--tap);
+  padding: 0 var(--sp-2);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
 .reader {
   max-width: 760px;
   margin: 0 calc(-1 * var(--sp-4));
@@ -135,6 +347,7 @@ async function surprise() {
 .reader video {
   width: 100%;
   height: auto;
+  scroll-margin-top: calc(var(--bar) + var(--safe-t));
 }
 
 .reader__wait {

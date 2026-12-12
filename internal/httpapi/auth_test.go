@@ -14,6 +14,7 @@ var (
 	userRoutes = []string{
 		"PATCH /api/me", "POST /api/me/password", "GET /api/saved", "PUT /api/saved/x", "DELETE /api/saved/x", "GET /api/feed",
 		"POST /api/seen", "GET /api/history", "DELETE /api/history",
+		"GET /api/progress", "PUT /api/progress/x", "POST /api/progress/x", "DELETE /api/progress/x",
 		"GET /api/push", "POST /api/push", "DELETE /api/push", "POST /api/push/test",
 		"GET /api/albums", "GET /api/albums/random", "GET /api/albums/x", "GET /media/x/thumb", "GET /media/x/view", "GET /media/x/orig",
 	}
@@ -145,6 +146,7 @@ func leaks(t *testing.T, s *testSite, as, room string) (found []string) {
 	get("/api/session")
 	get("/api/saved")
 	get("/api/history")
+	get("/api/progress")
 	get("/api/feed?limit=200")
 	get("/api/feed?limit=200&cursor=2026-01-01.1.0")
 	for _, sort := range []string{"recent", "popular", "name", "size"} {

@@ -69,6 +69,16 @@ const zh: Record<string, string> = {
   'Sound': '聲音',
   'Auto': '自動',
 
+  // --- slideshow
+  'Slideshow': '幻燈片播放',
+  'Play': '播放',
+  'Pause': '暫停',
+  'Shuffle': '隨機順序',
+  'Loop': '循環播放',
+  'Seconds per picture': '每張停留秒數',
+  '{n} s': '{n} 秒',
+  'Unmute': '開啟聲音',
+
   // --- albums
   'Recently updated': '最近更新',
   'Most liked': '最多喜歡',
@@ -89,6 +99,9 @@ const zh: Record<string, string> = {
   'updated {ago}': '{ago}更新',
   'Pictures {n}': '圖片 {n}',
   'Videos {n}': '影片 {n}',
+  'Continue from {at} / {count}': '從 {at} / {count} 繼續看',
+  'Start over': '從頭開始',
+  'Continue watching': '繼續觀看',
 
   // --- liked
   'Nothing liked yet': '還沒有喜歡的圖',
@@ -117,6 +130,7 @@ const zh: Record<string, string> = {
   'Playing': '播放',
   'Move on to the next one by itself': '自動播放下一張',
   'Start videos muted': '影片預設靜音',
+  'Slideshow: seconds per picture': '幻燈片每張停留秒數',
   'Language': '語言',
   'As the device': '跟隨裝置',
   'Show NSFW albums': '顯示 NSFW 內容',

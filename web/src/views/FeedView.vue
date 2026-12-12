@@ -4,8 +4,10 @@ import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMoun
 import AppIcon from '../components/AppIcon.vue'
 import MediaViewer from '../components/MediaViewer.vue'
 import RoomSwitch from '../components/RoomSwitch.vue'
+import TimeBar from '../components/TimeBar.vue'
 import { isSaved, room, toggleSaved } from '../lib/account'
 import { api, mediaUrl, type Media } from '../lib/api'
+import { useAutoAdvance } from '../lib/autoAdvance'
 import { shortDate, t } from '../lib/i18n'
 import { prefs } from '../lib/prefs'
 import { seenTimer } from '../lib/seen'
@@ -178,14 +180,14 @@ function onTime(i: number, e: Event) {
 
 // --- moving by itself -------------------------------------------------------------
 
-let autoTimer = 0
-watch([active, running, prefs.auto, slides], () => {
-  window.clearTimeout(autoTimer)
-  const m = current.value
-  const waits = m?.kind === 'video' && !broken.has(m.id) // until it ends
-  if (prefs.auto.value && running.value && slides.value.length && !waits) {
-    autoTimer = window.setTimeout(() => go(1), AUTO_MS)
-  }
+/** A video that can play, as opposed to one that will not open. */
+const playsOn = (m: Slide | undefined) => m?.kind === 'video' && !broken.has(m.id)
+
+const auto = useAutoAdvance({
+  key: () => active.value,
+  on: () => prefs.auto.value && running.value && slides.value.length > 0,
+  wait: () => (playsOn(current.value) ? 0 : AUTO_MS), // a video moves on when it ends
+  next: () => go(1),
 })
 
 function toggleAuto() {
@@ -248,7 +250,6 @@ onActivated(async () => {
 onDeactivated(() => (onScreen.value = false))
 onBeforeUnmount(() => {
   resize.disconnect()
-  window.clearTimeout(autoTimer)
   window.removeEventListener('keydown', onKey)
   document.removeEventListener('visibilitychange', onVisibility)
 })
@@ -354,8 +355,8 @@ onBeforeUnmount(() => {
       <button class="iconbtn" :aria-label="t('Next')" @click="go(1)"><AppIcon name="down" /></button>
     </div>
 
-    <div v-if="current?.kind === 'video'" class="feed__time"><i :style="{ transform: `scaleX(${progress})` }" /></div>
-    <div v-else-if="prefs.auto.value && running && slides.length" :key="active" class="feed__time"><i class="feed__count" :style="{ animationDuration: `${AUTO_MS}ms` }" /></div>
+    <TimeBar v-if="playsOn(current)" class="feed__time" :value="progress" />
+    <TimeBar v-else-if="auto.ms.value" :key="auto.run.value" class="feed__time" :ms="auto.ms.value" />
 
     <div v-if="burst" :key="burst.key" class="burst" :style="{ left: `${burst.x}px`, top: `${burst.y}px` }"><AppIcon name="heart" :size="110" filled /></div>
 
@@ -523,21 +524,14 @@ onBeforeUnmount(() => {
   pointer-events: auto;
 }
 
-.feed__progress,
-.feed__time {
+.feed__progress {
   position: absolute;
   inset: 0 0 auto;
   height: 3px;
   background: var(--line-strong);
 }
 
-.feed__time {
-  inset: auto 0 0;
-  height: 2px;
-}
-
-.feed__progress i,
-.feed__time i {
+.feed__progress i {
   display: block;
   height: 100%;
   background: var(--accent);
@@ -545,19 +539,9 @@ onBeforeUnmount(() => {
   transition: transform var(--med) var(--ease);
 }
 
-.feed__time i {
-  background: var(--on-media);
-  transition: none;
-}
-
-.feed__count {
-  animation: count linear both;
-}
-
-@keyframes count {
-  from {
-    transform: scaleX(0);
-  }
+.feed__time {
+  position: absolute;
+  inset: auto 0 0;
 }
 
 .rail {

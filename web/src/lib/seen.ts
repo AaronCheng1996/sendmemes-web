@@ -44,10 +44,10 @@ document.addEventListener('visibilitychange', () => document.hidden && leave())
 window.addEventListener('pagehide', leave)
 
 /**
- * Marks whatever id() returns as seen once it has been the same for
- * SEEN_AFTER_MS. Call the result whenever id() may have changed.
+ * Calls then(id) once id() has returned the same id for SEEN_AFTER_MS. Call
+ * the result whenever id() may have changed.
  */
-export function seenTimer(id: () => string | undefined) {
+export function dwellTimer(id: () => string | undefined, then: (id: string) => void) {
   let pending = 0
   let current: string | undefined
   return () => {
@@ -55,6 +55,12 @@ export function seenTimer(id: () => string | undefined) {
     if (next === current) return
     current = next
     window.clearTimeout(pending)
-    if (next) pending = window.setTimeout(() => markSeen(next), SEEN_AFTER_MS)
+    if (next) pending = window.setTimeout(() => then(next), SEEN_AFTER_MS)
   }
 }
+
+/**
+ * Marks whatever id() returns as seen once it has been the same for
+ * SEEN_AFTER_MS. Call the result whenever id() may have changed.
+ */
+export const seenTimer = (id: () => string | undefined) => dwellTimer(id, markSeen)

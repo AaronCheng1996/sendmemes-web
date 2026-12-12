@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { nextTick, ref, shallowRef, watch } from 'vue'
+import { nextTick, onActivated, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import AlbumCard from '../components/AlbumCard.vue'
 import AppIcon from '../components/AppIcon.vue'
 import RoomSwitch from '../components/RoomSwitch.vue'
 import { canSwitchRoom, room } from '../lib/account'
-import { api, type Album, type Sort } from '../lib/api'
+import { api, type Album, type Resume, type Sort } from '../lib/api'
 import { msg, t } from '../lib/i18n'
 import { prefs } from '../lib/prefs'
+import { progressSent } from '../lib/progress'
 import { toast, useSentinel } from '../lib/ui'
 
 const PAGE = 40
@@ -65,7 +66,29 @@ watch(room, () => {
   albums.value = []
   total.value = -1
   void load(true)
+  resume.value = []
+  void loadResume()
 })
+
+// --- carrying on ------------------------------------------------------------------
+
+/** Albums started and not finished, the most recently looked at first. */
+const resume = shallowRef<Resume[]>([])
+let resumeRun = 0
+
+async function loadResume() {
+  const mine = ++resumeRun
+  try {
+    await progressSent() // an album just left should be in it, at the right place
+    const { items } = await api.progress(room.value)
+    if (mine === resumeRun) resume.value = items
+  } catch {
+    // It is only a shortcut; the albums are all below.
+  }
+}
+// Also on the first visit. The page is kept while an album is open, and
+// coming back from one is when this has changed.
+onActivated(() => void loadResume())
 // A notification of new albums links here with what it is about.
 watch(
   () => route.query,
@@ -110,6 +133,13 @@ const label = (path: string) => path.split('/').pop() || t('Other')
         <button v-for="f in folders" :key="f.path" class="chip" :class="{ 'chip--on': folder === f.path }" :title="f.path" @click="folder = f.path">{{ label(f.path) }} {{ f.count }}</button>
       </template>
     </div>
+
+    <section v-if="resume.length && !q.trim() && !folder" class="resume" :aria-label="t('Continue watching')">
+      <h2>{{ t('Continue watching') }}</h2>
+      <div class="resume__row">
+        <AlbumCard v-for="a in resume" :key="a.id" :album="a" :progress="a.progress" />
+      </div>
+    </section>
 
     <div v-if="error && !albums.length" class="state">
       <strong>{{ t("Couldn't load") }}</strong>{{ error }}
@@ -162,6 +192,38 @@ select.chip {
 
 select.chip option {
   background: var(--surface);
+}
+
+.resume {
+  margin-bottom: var(--sp-4);
+}
+
+.resume h2 {
+  margin-bottom: var(--sp-2);
+  font-size: var(--fs-md);
+  font-weight: 800;
+}
+
+.resume__row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: min(140px, 36vw);
+  gap: var(--sp-3);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: var(--sp-4);
+  scrollbar-width: none;
+  margin: 0 calc(-1 * var(--sp-4));
+  padding: 0 var(--sp-4);
+}
+
+.resume__row::-webkit-scrollbar {
+  display: none;
+}
+
+.resume__row > * {
+  scroll-snap-align: start;
 }
 
 .cards {

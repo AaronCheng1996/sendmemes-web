@@ -3,10 +3,13 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useTempl
 
 import { mediaUrl, type Media } from '../lib/api'
 import { isSaved, toggleSaved } from '../lib/account'
+import { useAutoAdvance } from '../lib/autoAdvance'
 import { t } from '../lib/i18n'
-import { seenTimer } from '../lib/seen'
+import { prefs, SLIDE_SECONDS } from '../lib/prefs'
+import { dwellTimer, markSeen } from '../lib/seen'
 import { bytes, download, isGif, isLong, share } from '../lib/ui'
 import AppIcon from './AppIcon.vue'
+import TimeBar from './TimeBar.vue'
 
 /*
  * Full-screen viewer: swipe sideways to page, swipe down to close, pinch or
@@ -14,15 +17,27 @@ import AppIcon from './AppIcon.vue'
  * fitted to the screen scrolls at full width instead. Only the current slide
  * and its neighbors are in the DOM, however large the album.
  *
+ * It also plays the list as a slideshow: pictures stay prefs.slideSeconds,
+ * videos play to their end, a tap pauses. Swiping keeps it playing from
+ * wherever it lands.
+ *
  * touch-action: none hands every touch to us, and the state machine below
  * decides what it meant.
  */
 
-const props = defineProps<{ items: Media[]; index: number; showAlbum?: boolean }>()
-const emit = defineEmits<{ close: []; move: [number] }>()
+const props = defineProps<{ items: Media[]; index: number; showAlbum?: boolean; play?: boolean }>()
+const emit = defineEmits<{
+  close: []
+  move: [number]
+  /**
+   * A file has stayed on screen long enough to count as looked at. Not while
+   * a shuffled slideshow plays: that has no place in the list to come back to.
+   */
+  seen: [Media]
+}>()
 
 const root = useTemplateRef<HTMLElement>('root')
-const chrome = ref(true)
+const chrome = ref(!props.play)
 const size = reactive({ w: window.innerWidth, h: window.innerHeight })
 
 const drag = reactive({ x: 0, y: 0 })
@@ -40,6 +55,7 @@ const slots = computed(() =>
 
 const loaded = reactive(new Set<string>())
 const long = reactive(new Set<string>())
+const broken = reactive(new Set<string>())
 const currentIsLong = computed(() => !!current.value && long.has(current.value.id))
 
 function onLoad(e: Event, m: Media) {
@@ -98,6 +114,8 @@ function zoomAt(s: number, px: number, py: number, from = { ...zoom }) {
 type Point = { x: number; y: number }
 let mode: 'idle' | 'pending' | 'swipeX' | 'swipeY' | 'pan' | 'pinch' = 'idle'
 const pointers = new Map<number, Point>()
+/** A finger is down, which holds the slideshow where it is. */
+const held = ref(false)
 let start = { x: 0, y: 0, t: 0 }
 let panStart = { x: 0, y: 0 }
 let pinch = { d: 1, mx: 0, my: 0, s: 1, x: 0, y: 0 }
@@ -111,12 +129,13 @@ const pair = () => [...pointers.values()] as [Point, Point]
 /** The lower strip of a video is its own controls; leave those touches alone. */
 function inVideoControls(e: PointerEvent) {
   const el = e.target as HTMLElement
-  return el.tagName === 'VIDEO' && e.clientY > el.getBoundingClientRect().bottom - 96
+  return el.tagName === 'VIDEO' && el.hasAttribute('controls') && e.clientY > el.getBoundingClientRect().bottom - 96
 }
 
 function onDown(e: PointerEvent) {
   if (animating.value || e.button !== 0 || inVideoControls(e)) return
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+  held.value = true
   root.value?.setPointerCapture(e.pointerId)
   zoomAnimating.value = false
 
@@ -161,6 +180,7 @@ function onMove(e: PointerEvent) {
 
 function onUp(e: PointerEvent) {
   if (!pointers.delete(e.pointerId)) return
+  held.value = pointers.size > 0
 
   if (mode === 'pinch') {
     if (pointers.size === 1) {
@@ -191,7 +211,7 @@ function onUp(e: PointerEvent) {
   } else if (was === 'swipeY') {
     if (Math.abs(drag.y) > 110) emit('close')
     else settle()
-  } else if ((was === 'pending' || (was === 'pan' && quick)) && !onVideo) onTap(e.clientX, e.clientY)
+  } else if ((was === 'pending' || (was === 'pan' && quick)) && (!onVideo || playing.value)) onTap(e.clientX, e.clientY)
 }
 
 function settle() {
@@ -226,28 +246,262 @@ function onTap(x: number, y: number) {
     return
   }
   lastTap = { t: now, x, y }
-  tapTimer = window.setTimeout(() => (chrome.value = !chrome.value), 300)
+  // In a slideshow a tap pauses it, and the controls come with the pause.
+  tapTimer = window.setTimeout(() => (playing.value ? setPaused(!paused.value) : (chrome.value = !chrome.value)), 300)
+}
+
+// --- slideshow --------------------------------------------------------------------
+
+const playing = ref(!!props.play)
+const paused = ref(false)
+const tabVisible = ref(!document.hidden)
+/** The current video's position, from 0 to 1. */
+const videoAt = ref(0)
+/** The current video plays muted because the browser refused it sound. */
+const soundBlocked = ref(false)
+/** The slideshow came to the end, and going on starts it over. */
+let ended = false
+
+const seconds = computed(() => ((SLIDE_SECONDS as readonly number[]).includes(prefs.slideSeconds.value) ? prefs.slideSeconds.value : 6))
+const playsOn = (m: Media | undefined) => m?.kind === 'video' && !broken.has(m.id)
+/** Videos keep their own controls, except while a slideshow runs. */
+const videoControls = computed(() => !playing.value || paused.value)
+
+const advancing = useAutoAdvance({
+  key: () => props.index,
+  on: () => playing.value && !paused.value && tabVisible.value && !held.value && zoom.s <= 1.01,
+  wait: () => (!current.value || playsOn(current.value) ? 0 : seconds.value * 1000), // a video goes on when it ends
+  next: advance,
+})
+
+/** Where the slideshow goes next; -1 is nowhere, the end. */
+const upcoming = ref(-1)
+/** Shuffled: what this round has shown. */
+let played = new Set<number>()
+
+function plan() {
+  const n = props.items.length
+  const i = props.index
+  if (!prefs.slideShuffle.value) {
+    upcoming.value = i + 1 < n ? i + 1 : prefs.slideLoop.value && n > 1 ? 0 : -1
+    return
+  }
+  played.add(i)
+  const unplayed = () => [...Array(n).keys()].filter((j) => !played.has(j))
+  let left = unplayed()
+  if (!left.length && prefs.slideLoop.value && n > 1) {
+    played = new Set([i])
+    left = unplayed()
+  }
+  upcoming.value = left.length ? left[Math.floor(Math.random() * left.length)] : -1
+}
+watch([() => props.index, () => props.items.length, prefs.slideShuffle, prefs.slideLoop], plan, { immediate: true })
+
+// The neighbors are in the DOM already, loading; a shuffled next one is not.
+watch(
+  [upcoming, playing],
+  () => {
+    const m = props.items[upcoming.value]
+    if (playing.value && m?.kind === 'image' && Math.abs(upcoming.value - props.index) > 1) new Image().src = mediaUrl(m, 'view')
+  },
+  { immediate: true },
+)
+
+function advance() {
+  const to = upcoming.value
+  if (to < 0) {
+    // Stay on the last one, with the controls, until told to go round again.
+    ended = true
+    setPaused(true)
+  } else if (to === props.index + 1) page(1)
+  else emit('move', to)
+}
+
+function setPaused(on: boolean) {
+  if (!on && ended) {
+    ended = false
+    played = new Set()
+    plan()
+    const first = prefs.slideShuffle.value ? upcoming.value : 0
+    if (first >= 0 && first !== props.index) emit('move', first)
+  }
+  paused.value = on
+  chrome.value = on
+}
+
+function startShow() {
+  played = new Set([props.index])
+  ended = false
+  playing.value = true
+  setPaused(false)
+  void enterFullscreen()
+  // Opened playing, nothing changes for the watch below to see.
+  void playVideo(currentVideo())
+}
+
+function stopShow() {
+  playing.value = false
+  paused.value = false
+  chrome.value = true
+  leaveFullscreen()
+}
+
+function toggleShuffle() {
+  played = new Set()
+  prefs.slideShuffle.value = !prefs.slideShuffle.value
+}
+
+function nextSeconds() {
+  const at = SLIDE_SECONDS.indexOf(seconds.value as (typeof SLIDE_SECONDS)[number])
+  prefs.slideSeconds.value = SLIDE_SECONDS[(at + 1) % SLIDE_SECONDS.length]
+}
+
+// --- slideshow: video -------------------------------------------------------------
+
+const currentVideo = () => root.value?.querySelector<HTMLVideoElement>('.lb__slide--current video') ?? null
+
+async function playVideo(v: HTMLVideoElement | null) {
+  if (!v) return
+  try {
+    await v.play()
+  } catch (err) {
+    // Browsers may refuse sound until the page has been touched: play it
+    // muted, and offer the sound.
+    if ((err as Error).name !== 'NotAllowedError' || v.muted) return
+    v.muted = true
+    soundBlocked.value = true
+    await v.play().catch(() => {})
+  }
+}
+
+function unmute() {
+  soundBlocked.value = false
+  const v = currentVideo()
+  if (!v) return
+  v.muted = false // a tap, so now it is allowed
+  void v.play().catch(() => {})
+}
+
+watch([playing, paused], () => {
+  const v = currentVideo()
+  if (!playing.value || !v) return
+  if (paused.value) v.pause()
+  else void playVideo(v)
+})
+
+function onTime(e: Event) {
+  const v = e.target as HTMLVideoElement
+  if (v.duration) videoAt.value = v.currentTime / v.duration
+}
+
+function onEnded() {
+  if (playing.value && !paused.value) advance()
+}
+
+// --- slideshow: the screen ----------------------------------------------------------
+
+type FullscreenRoot = HTMLElement & { webkitRequestFullscreen?: () => void }
+type FullscreenDocument = Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => void }
+const doc = document as FullscreenDocument
+const fullscreenElement = () => document.fullscreenElement ?? doc.webkitFullscreenElement ?? null
+let fullscreen = false
+
+/**
+ * Fills the screen, where the browser lets an element do that. An iPhone does
+ * not; hiding the controls has to do there.
+ */
+async function enterFullscreen() {
+  const el = root.value as FullscreenRoot | null
+  if (!el || fullscreenElement()) return
+  try {
+    if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: 'hide' })
+    else el.webkitRequestFullscreen?.()
+  } catch {
+    // Refused, say without a recent tap: the slideshow plays all the same.
+  }
+}
+
+function leaveFullscreen() {
+  if (!root.value || fullscreenElement() !== root.value) return
+  if (document.exitFullscreen) void document.exitFullscreen().catch(() => {})
+  else doc.webkitExitFullscreen?.()
+}
+
+function onFullscreenChange() {
+  const now = !!root.value && fullscreenElement() === root.value
+  // Esc reaches the browser rather than the page in full screen: leaving full
+  // screen ends the slideshow, as Esc does otherwise.
+  if (fullscreen && !now && playing.value) stopShow()
+  fullscreen = now
+}
+
+/** Keeps the screen on while a slideshow plays. */
+let wakeLock: WakeLockSentinel | null = null
+let wantAwake = false
+
+async function stayAwake(on: boolean) {
+  wantAwake = on
+  if (!on) {
+    void wakeLock?.release().catch(() => {})
+    wakeLock = null
+    return
+  }
+  if (wakeLock || !('wakeLock' in navigator) || document.hidden) return
+  try {
+    const lock = await navigator.wakeLock.request('screen')
+    if (!wantAwake || wakeLock) return void lock.release().catch(() => {})
+    wakeLock = lock
+    lock.addEventListener('release', () => wakeLock === lock && (wakeLock = null))
+  } catch {
+    // Refused, on low battery say.
+  }
+}
+
+const awake = computed(() => playing.value && !paused.value)
+watch(awake, (on) => void stayAwake(on), { immediate: true })
+
+function onVisibility() {
+  tabVisible.value = !document.hidden
+  // The browser lets go of the lock whenever the page is hidden.
+  if (tabVisible.value && awake.value) void stayAwake(true)
 }
 
 // --- life cycle -----------------------------------------------------------------
 
 const open = ref(true)
-const noteSeen = seenTimer(() => (open.value ? current.value?.id : undefined))
+const noteSeen = dwellTimer(
+  () => (open.value ? current.value?.id : undefined),
+  (id) => {
+    markSeen(id)
+    const m = current.value
+    if (m?.id === id && !(playing.value && prefs.slideShuffle.value)) emit('seen', m)
+  },
+)
 watch(current, noteSeen, { immediate: true })
 
 watch(
   () => props.index,
   async () => {
     resetZoom()
+    videoAt.value = 0
+    soundBlocked.value = false
+    ended = false
     await nextTick()
     root.value?.querySelectorAll('video').forEach((v) => v.closest('.lb__slide--current') || v.pause())
+    if (playing.value && !paused.value) void playVideo(currentVideo())
   },
 )
 
 function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') emit('close')
-  else if (e.key === 'ArrowRight') page(1)
+  if (e.key === 'Escape') {
+    if (playing.value) stopShow()
+    else emit('close')
+  } else if (e.key === 'ArrowRight') page(1)
   else if (e.key === 'ArrowLeft') page(-1)
+  else if (e.key === ' ' && playing.value) {
+    e.preventDefault() // nor scroll, nor press a focused button
+    setPaused(!paused.value)
+  }
 }
 
 function onResize() {
@@ -259,6 +513,10 @@ onMounted(() => {
   document.documentElement.style.overflow = 'hidden'
   window.addEventListener('keydown', onKey)
   window.addEventListener('resize', onResize)
+  document.addEventListener('visibilitychange', onVisibility)
+  document.addEventListener('fullscreenchange', onFullscreenChange)
+  document.addEventListener('webkitfullscreenchange', onFullscreenChange)
+  if (props.play) startShow()
 })
 onBeforeUnmount(() => {
   open.value = false
@@ -266,7 +524,12 @@ onBeforeUnmount(() => {
   document.documentElement.style.overflow = ''
   window.removeEventListener('keydown', onKey)
   window.removeEventListener('resize', onResize)
+  document.removeEventListener('visibilitychange', onVisibility)
+  document.removeEventListener('fullscreenchange', onFullscreenChange)
+  document.removeEventListener('webkitfullscreenchange', onFullscreenChange)
   window.clearTimeout(tapTimer)
+  void stayAwake(false)
+  leaveFullscreen()
 })
 </script>
 
@@ -282,7 +545,19 @@ onBeforeUnmount(() => {
         :class="{ 'lb__slide--current': offset === 0, 'lb__slide--long': long.has(item.id) }"
         :style="slideStyle(offset)"
       >
-        <video v-if="item.kind === 'video'" class="lb__media" :src="mediaUrl(item, 'orig')" :poster="mediaUrl(item, 'thumb')" :autoplay="offset === 0" controls playsinline preload="metadata" />
+        <video
+          v-if="item.kind === 'video'"
+          class="lb__media"
+          :src="mediaUrl(item, 'orig')"
+          :poster="mediaUrl(item, 'thumb')"
+          :autoplay="offset === 0 && !(playing && paused)"
+          :controls="videoControls"
+          playsinline
+          :preload="playing && items[upcoming]?.id === item.id ? 'auto' : 'metadata'"
+          @timeupdate="offset === 0 && onTime($event)"
+          @ended="offset === 0 && onEnded()"
+          @error="broken.add(item.id)"
+        />
         <template v-else>
           <img v-if="!loaded.has(item.id)" class="lb__thumb" :src="mediaUrl(item, 'thumb')" alt="" draggable="false" />
           <img
@@ -297,12 +572,34 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <template v-if="playing && !paused">
+      <TimeBar v-if="playsOn(current)" class="lb__time" :value="videoAt" />
+      <TimeBar v-else-if="advancing.ms.value" :key="advancing.run.value" class="lb__time" :ms="advancing.ms.value" />
+    </template>
+
     <Transition name="fade">
       <header v-show="chrome" class="lb__top" @pointerdown.stop>
         <button class="iconbtn" :aria-label="t('Close')" @click="emit('close')"><AppIcon name="close" /></button>
         <span v-if="items.length > 1">{{ index + 1 }} / {{ items.length }}</span>
+        <div v-if="playing" class="lb__show">
+          <button class="lb__secs" :aria-label="t('Seconds per picture')" :title="t('Seconds per picture')" @click="nextSeconds">{{ t('{n} s', { n: seconds }) }}</button>
+          <button class="iconbtn" :class="{ lb__on: prefs.slideShuffle.value }" :aria-pressed="prefs.slideShuffle.value" :aria-label="t('Shuffle')" :title="t('Shuffle')" @click="toggleShuffle">
+            <AppIcon name="shuffle" />
+          </button>
+          <button class="iconbtn" :class="{ lb__on: prefs.slideLoop.value }" :aria-pressed="prefs.slideLoop.value" :aria-label="t('Loop')" :title="t('Loop')" @click="prefs.slideLoop.value = !prefs.slideLoop.value">
+            <AppIcon name="loop" />
+          </button>
+          <button class="iconbtn" :aria-label="paused ? t('Play') : t('Pause')" :title="paused ? t('Play') : t('Pause')" @click="setPaused(!paused)">
+            <AppIcon :name="paused ? 'play' : 'pause'" filled />
+          </button>
+        </div>
+        <div v-else-if="items.length > 1" class="lb__show">
+          <button class="iconbtn" :aria-label="t('Slideshow')" :title="t('Slideshow')" @click="startShow"><AppIcon name="play" /></button>
+        </div>
       </header>
     </Transition>
+
+    <button v-if="soundBlocked && current?.kind === 'video'" class="lb__unmute" @pointerdown.stop @click="unmute"><AppIcon name="mute" :size="20" />{{ t('Unmute') }}</button>
 
     <Transition name="fade">
       <footer v-if="current && chrome" class="lb__bottom" @pointerdown.stop>
@@ -466,5 +763,52 @@ onBeforeUnmount(() => {
   .lb__arrow {
     display: inline-grid;
   }
+}
+
+/* --- slideshow */
+
+.lb__show {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-left: auto;
+}
+
+.lb__secs {
+  min-width: var(--tap);
+  min-height: 32px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-pill);
+  background: var(--chip-media);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+.lb__on {
+  color: var(--accent);
+}
+
+.lb__time {
+  position: absolute;
+  inset: var(--safe-t) 0 auto;
+  pointer-events: none;
+}
+
+.lb__unmute {
+  position: absolute;
+  top: calc(var(--safe-t) + 64px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: var(--tap);
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  white-space: nowrap;
 }
 </style>
