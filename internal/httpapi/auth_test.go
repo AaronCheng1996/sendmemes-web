@@ -18,7 +18,7 @@ var (
 	}
 	adminRoutes = []string{
 		"GET /api/admin/people", "POST /api/admin/invites", "DELETE /api/admin/invites/x", "PATCH /api/admin/users/x",
-		"DELETE /api/admin/users/x", "POST /api/admin/users/x/reset", "GET /api/admin/status", "POST /api/admin/sync",
+		"DELETE /api/admin/users/x", "POST /api/admin/users/x/reset", "GET /api/admin/status", "POST /api/admin/sync", "POST /api/admin/warm",
 	}
 )
 

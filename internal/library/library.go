@@ -252,6 +252,18 @@ type Store struct {
 	snap    atomic.Pointer[Snapshot]
 	syncing sync.Mutex
 	lastErr atomic.Pointer[string]
+
+	hookMu sync.Mutex
+	hooks  []func(prev, next *Snapshot)
+}
+
+// AfterSync has fn called after every sync that succeeds, with the library
+// before and after it. fn runs on the syncing goroutine, so it must not
+// block; prev is the empty library on the first sync of a new install.
+func (s *Store) AfterSync(fn func(prev, next *Snapshot)) {
+	s.hookMu.Lock()
+	defer s.hookMu.Unlock()
+	s.hooks = append(s.hooks, fn)
 }
 
 // NewStore creates a store, loading the last saved snapshot if there is one.
@@ -349,7 +361,15 @@ func (s *Store) Sync(ctx context.Context) error {
 	next := newSnapshot(s.src.Name(), time.Now(), albums)
 	s.snap.Store(next)
 	slog.Info("library synced", "albums", len(albums), "media", next.MediaCount(), "took", time.Since(start).Round(time.Millisecond))
-	return s.save(next)
+	err = s.save(next)
+
+	s.hookMu.Lock()
+	hooks := slices.Clone(s.hooks)
+	s.hookMu.Unlock()
+	for _, fn := range hooks {
+		fn(prev, next)
+	}
+	return err
 }
 
 func (s *Store) save(snap *Snapshot) error {

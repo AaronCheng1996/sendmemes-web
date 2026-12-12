@@ -23,6 +23,7 @@ import (
 	"github.com/AaronCheng1996/sendmemes-web/internal/media"
 	"github.com/AaronCheng1996/sendmemes-web/internal/source/bot"
 	"github.com/AaronCheng1996/sendmemes-web/internal/source/local"
+	"github.com/AaronCheng1996/sendmemes-web/internal/warm"
 	"github.com/AaronCheng1996/sendmemes-web/web"
 )
 
@@ -61,22 +62,30 @@ func run() error {
 		return err
 	}
 	store := library.NewStore(src, filepath.Join(cfg.DataDir, "library.json"), cfg.NSFWFolders)
-	go store.Run(ctx, cfg.SyncInterval)
 	seen := history.Open(filepath.Join(cfg.DataDir, "history.json"), cfg.Location)
 	historySaved := make(chan struct{})
 	go func() {
 		seen.Run(ctx)
 		close(historySaved)
 	}()
+	mediaService := media.New(src, thumbs, files)
+	feed, nsfwFeed := library.NewFeed(cfg.DailyCount, cfg.Location), library.NewFeed(cfg.DailyCount, cfg.Location)
+
+	var warmer *warm.Warmer
+	if cfg.Warm {
+		warmer = warm.New(mediaService, func() []warm.Room { return warmRooms(store, accounts, seen, feed, nsfwFeed) }, cfg.Location)
+		store.AfterSync(warmer.AfterSync())
+		go warmer.Run(ctx)
+	}
+	go store.Run(ctx, cfg.SyncInterval)
 
 	app, err := fs.Sub(web.Dist, "dist")
 	if err != nil {
 		return err
 	}
 	api := &httpapi.Server{
-		Accounts: accounts, Store: store, Source: src, Media: media.New(src, thumbs, files),
-		Feed: library.NewFeed(cfg.DailyCount, cfg.Location), NSFWFeed: library.NewFeed(cfg.DailyCount, cfg.Location),
-		History: seen, App: app,
+		Accounts: accounts, Store: store, Source: src, Media: mediaService,
+		Feed: feed, NSFWFeed: nsfwFeed, History: seen, Warm: warmer, App: app,
 	}
 	// No write timeout: a paused video may legitimately take hours to send.
 	srv := &http.Server{Handler: api.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
@@ -107,4 +116,33 @@ func run() error {
 	}
 	<-historySaved
 	return nil
+}
+
+// activeFor is how recently someone must have used the site for their own
+// picks to be fetched ahead.
+const activeFor = 14 * 24 * time.Hour
+
+// warmRooms is what warming the cache covers: each half of the library with
+// the picks of the people who use it. Anyone without a history gets the
+// shared picks, so those are warmed too; the NSFW half only if someone sees it.
+func warmRooms(store *library.Store, accounts *account.Store, seen *history.Store, feed, nsfwFeed *library.Feed) []warm.Room {
+	snap := store.Snapshot()
+	users, _ := accounts.List()
+	safe := []*library.Viewer{nil}
+	var nsfw []*library.Viewer
+	for _, u := range users {
+		if u.Disabled || time.Since(u.SeenAt) > activeFor {
+			continue
+		}
+		v := seen.Viewer(u.ID)
+		safe = append(safe, v)
+		if u.SeesNSFW() {
+			nsfw = append(nsfw, v)
+		}
+	}
+	rooms := []warm.Room{{Snap: snap.Safe(), Feed: feed, Viewers: safe}}
+	if len(nsfw) > 0 {
+		rooms = append(rooms, warm.Room{Snap: snap.NSFW(), Feed: nsfwFeed, Viewers: nsfw})
+	}
+	return rooms
 }

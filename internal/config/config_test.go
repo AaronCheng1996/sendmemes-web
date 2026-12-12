@@ -14,7 +14,7 @@ func clean(t *testing.T) {
 	t.Helper()
 	for _, key := range []string{
 		"ADDR", "ADMIN_LINK", "MEDIA_SOURCE", "LOCAL_ROOT", "DEMO_LATENCY", "BOT_URL", "BOT_VIEWER_KEY", "DATA_DIR",
-		"CACHE_THUMB_MB", "CACHE_MEDIA_MB", "SYNC_INTERVAL", "NSFW_FOLDERS", "DAILY_COUNT", "TZ",
+		"CACHE_THUMB_MB", "CACHE_MEDIA_MB", "CACHE_WARM", "SYNC_INTERVAL", "NSFW_FOLDERS", "DAILY_COUNT", "TZ",
 	} {
 		t.Setenv(key, "")
 	}
@@ -28,7 +28,7 @@ func TestDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Addr != "127.0.0.1:8095" || c.Source != "local" || c.ThumbCap != 512<<20 || c.MediaCap != 4096<<20 ||
-		c.SyncInterval != 10*time.Minute || c.DailyCount != 30 || c.Location.String() != "Asia/Taipei" {
+		c.SyncInterval != 10*time.Minute || c.DailyCount != 30 || c.Location.String() != "Asia/Taipei" || !c.Warm {
 		t.Errorf("%+v", c)
 	}
 	if got := c.CacheDir("thumbs"); got != filepath.Join("data", "cache", "thumbs") {
@@ -54,11 +54,12 @@ func TestEveryMistakeIsReported(t *testing.T) {
 	t.Setenv("SYNC_INTERVAL", "often")
 	t.Setenv("CACHE_THUMB_MB", "-1")
 	t.Setenv("TZ", "Mars/Olympus")
+	t.Setenv("CACHE_WARM", "maybe")
 	_, err := Load()
 	if err == nil {
 		t.Fatal("no error")
 	}
-	for _, want := range []string{"BOT_URL", "SYNC_INTERVAL", "CACHE_THUMB_MB", "TZ"} {
+	for _, want := range []string{"BOT_URL", "SYNC_INTERVAL", "CACHE_THUMB_MB", "TZ", "CACHE_WARM"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("%q is not mentioned in %v", want, err)
 		}

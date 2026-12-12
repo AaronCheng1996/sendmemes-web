@@ -50,6 +50,24 @@ export interface CacheStats {
   files: number
   hits: number
   misses: number
+  /** Files fetched ahead of being asked for. */
+  prefetched: number
+}
+
+/** Fetching the day's picks and the covers ahead of need. */
+export interface WarmStatus {
+  enabled: boolean
+  running: boolean
+  /** What started the last run: sync, daily or manual. */
+  reason: string
+  started_at: string
+  finished_at: string
+  planned: number
+  done: number
+  fetched: number
+  failed: number
+  bytes: number
+  error: string
 }
 
 /** Who is signed in. */
@@ -93,6 +111,7 @@ export interface Status {
   synced_at: string
   sync_error: string
   cache: CacheStats[]
+  warm: WarmStatus
 }
 
 /** A file someone has looked at. */
@@ -125,6 +144,7 @@ const MESSAGES: Record<string, string> = {
   'invalid request': msg('The server did not understand that.'),
   'admins only': msg('Only admins can do that.'),
   'not your own account': msg('Not on your own account.'),
+  'warming the cache is turned off': msg('Fetching ahead is turned off.'),
 }
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
@@ -185,6 +205,7 @@ export const admin = {
   reset: (id: string) => send<Invite>('POST', `/api/admin/users/${id}/reset`),
   status: () => call<Status>('/api/admin/status'),
   sync: () => send('POST', '/api/admin/sync'),
+  warm: () => send('POST', '/api/admin/warm'),
 }
 
 export function mediaUrl(m: Media, variant: Variant): string {

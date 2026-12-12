@@ -26,9 +26,12 @@ type Config struct {
 	BotURL      string
 	BotKey      string
 
-	DataDir      string
-	ThumbCap     int64 // bytes
-	MediaCap     int64 // bytes
+	DataDir  string
+	ThumbCap int64 // bytes
+	MediaCap int64 // bytes
+	// Warm is whether to fetch the day's picks and album covers into the
+	// cache before anyone asks for them.
+	Warm         bool
 	SyncInterval time.Duration
 	NSFWFolders  []string
 
@@ -52,6 +55,13 @@ func Load() (Config, error) {
 		}
 		return d
 	}
+	boolean := func(key, def string) bool {
+		b, err := strconv.ParseBool(get(key, def))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s must be true or false", key))
+		}
+		return b
+	}
 	number := func(key, def string) int64 {
 		n, err := strconv.ParseInt(get(key, def), 10, 64)
 		if err != nil || n <= 0 {
@@ -71,6 +81,7 @@ func Load() (Config, error) {
 		DataDir:      get("DATA_DIR", "data"),
 		ThumbCap:     number("CACHE_THUMB_MB", "512") << 20,
 		MediaCap:     number("CACHE_MEDIA_MB", "4096") << 20,
+		Warm:         boolean("CACHE_WARM", "true"),
 		SyncInterval: duration("SYNC_INTERVAL", "10m"),
 		NSFWFolders:  list("NSFW_FOLDERS"),
 		DailyCount:   int(number("DAILY_COUNT", "30")),

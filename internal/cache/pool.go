@@ -68,9 +68,23 @@ type Stats struct {
 	Hits      uint64 `json:"hits"`
 	Misses    uint64 `json:"misses"`
 	Evictions uint64 `json:"evictions"`
+	// Prefetched counts files fetched ahead of being asked for. Neither they
+	// nor looking for them count as hits or misses.
+	Prefetched uint64 `json:"prefetched"`
 	// Fetched counts the bytes pulled from upstream since start.
 	Fetched int64 `json:"fetched"`
 }
+
+type prefetchKey struct{}
+
+// Prefetch marks a context as fetching ahead of need, so that what is done
+// with it does not count towards the hit rate, which is about what people
+// asked for.
+func Prefetch(ctx context.Context) context.Context {
+	return context.WithValue(ctx, prefetchKey{}, true)
+}
+
+func prefetching(ctx context.Context) bool { return ctx.Value(prefetchKey{}) != nil }
 
 // entry is one cached file. The fields down to dead are guarded by Pool.mu.
 type entry struct {
@@ -156,13 +170,22 @@ func (p *Pool) Open(ctx context.Context, key string, fetch Fetch) (*Handle, erro
 	sum := sha256.Sum256([]byte(key))
 	hash := hex.EncodeToString(sum[:16])
 
+	ahead := prefetching(ctx)
 	p.mu.Lock()
 	e := p.items[hash]
-	if e != nil {
-		p.stats.Hits++
+	missed := e == nil
+	switch {
+	case !missed:
+		if !ahead {
+			p.stats.Hits++
+		}
 		p.touch(e)
-	} else {
+	case ahead:
+		p.stats.Prefetched++
+	default:
 		p.stats.Misses++
+	}
+	if missed {
 		e = &entry{hash: hash, ready: make(chan struct{})}
 		e.grown = sync.NewCond(&e.pmu)
 		e.elem = p.lru.PushFront(e)
@@ -200,7 +223,7 @@ func (p *Pool) Open(ctx context.Context, key string, fetch Fetch) (*Handle, erro
 		p.release(e)
 		return nil, fmt.Errorf("cache %s: %w", p.name, err)
 	}
-	h := &Handle{ctx: ctx, pool: p, e: e, f: f}
+	h := &Handle{ctx: ctx, pool: p, e: e, f: f, missed: missed}
 	h.stop = context.AfterFunc(ctx, func() {
 		e.pmu.Lock()
 		e.grown.Broadcast()
@@ -432,16 +455,40 @@ func (e *entry) wait(ctx context.Context, off int64) (int64, error) {
 // Handle reads one cached file. Reads past what has been downloaded so far
 // wait for it.
 type Handle struct {
-	ctx  context.Context
-	pool *Pool
-	e    *entry
-	f    *os.File
-	off  int64
-	stop func() bool
+	ctx    context.Context
+	pool   *Pool
+	e      *entry
+	f      *os.File
+	off    int64
+	stop   func() bool
+	missed bool
 }
 
 // Size is the file's full length, even while it is still downloading.
 func (h *Handle) Size() int64 { return h.e.size }
+
+// Missed reports whether opening the handle started a download, as opposed
+// to finding the file in the pool or already on its way.
+func (h *Handle) Missed() bool { return h.missed }
+
+// Wait blocks until the whole file is on disk, or its download has failed.
+func (h *Handle) Wait(ctx context.Context) error {
+	stop := context.AfterFunc(ctx, func() {
+		h.e.pmu.Lock()
+		h.e.grown.Broadcast()
+		h.e.pmu.Unlock()
+	})
+	defer stop()
+	h.e.pmu.Lock()
+	defer h.e.pmu.Unlock()
+	for !h.e.done && ctx.Err() == nil {
+		h.e.grown.Wait()
+	}
+	if h.e.done {
+		return h.e.err
+	}
+	return ctx.Err()
+}
 
 func (h *Handle) Read(b []byte) (int, error) {
 	if h.off >= h.e.size {

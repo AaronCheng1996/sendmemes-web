@@ -42,6 +42,7 @@ const zh: Record<string, string> = {
   'The server did not understand that.': '伺服器看不懂這個請求',
   'Only admins can do that.': '只有管理員可以這樣做',
   'Not on your own account.': '不能對自己的帳號這樣做',
+  'Fetching ahead is turned off.': '預先抓取已關閉',
   "Can't reach the server.": '連不上伺服器',
   'Something went wrong ({detail}).': '出了點問題（{detail}）',
 
@@ -165,6 +166,13 @@ const zh: Record<string, string> = {
   'The last sync failed, so this is the library as it was: {error}': '同步失敗，目前顯示的是上次的內容：{error}',
   'Cache on the server': '伺服器快取',
   'Thumbnails': '縮圖',
+  'Fetched ahead': '預先抓取',
+  'Fetching': '抓取中',
+  'Fetch now': '立即抓取',
+  'Turned off with CACHE_WARM.': '已用 CACHE_WARM 關閉。',
+  "Today's picks, the covers and each album's first screen: {done} of {planned}": '今日推薦、封面和每本相簿的第一頁：{done} / {planned}',
+  '{fetched} fetched ({size}), {cached} already here, {failed} failed': '抓了 {fetched} 個（{size}），{cached} 個本來就有，{failed} 個失敗',
+  "Today's picks, the covers and each album's first screen are fetched after each sync and at midnight.": '每次同步後和午夜會預先抓取今日推薦、封面和每本相簿的第一頁。',
   '{n} file, {rate} found in the cache|{n} files, {rate} found in the cache': '{n} 個檔案，命中率 {rate}',
 }
 

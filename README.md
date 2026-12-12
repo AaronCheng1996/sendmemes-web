@@ -14,7 +14,8 @@ manages the collection; this is for looking at it.
 - **NSFW apart** – those albums exist only for accounts you allow, and even then
   in a section of their own
 - **Cache** – files are fetched from pCloud once, then served from local disk
-  under a fixed size limit, and kept by the browser
+  under a fixed size limit, and kept by the browser. The day's picks and the
+  album covers are fetched ahead, so opening the site does not wait on pCloud
 
 The plan is in [docs/PLAN.md](docs/PLAN.md) (Chinese).
 
@@ -94,6 +95,7 @@ phone ── sendmemes-web ─────────── sendmemes-discord-b
 | `internal/cache` | Size-limited disk cache |
 | `internal/history` | What each account has looked at lately |
 | `internal/library` | The album list, held in memory; search; the daily feed; the NSFW split |
+| `internal/warm` | Fetching what people are about to look at into the cache |
 | `internal/source` | Where the library comes from: `local` folder or `bot` |
 | `internal/media` | Thumbnails and screen-sized previews |
 | `internal/httpapi` | The API, who may see what, and static files |

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/AaronCheng1996/sendmemes-web/internal/atomicfile"
+	"github.com/AaronCheng1996/sendmemes-web/internal/library"
 )
 
 const (
@@ -212,6 +213,14 @@ func (s *Store) SeenBefore(user string, cutoff time.Time) func(id string) time.T
 		return nil
 	}
 	return func(id string) time.Time { return seen[id] }
+}
+
+// Viewer is user as the feed sees them: someone who would rather meet what
+// they have not seen yet.
+func (s *Store) Viewer(user string) *library.Viewer {
+	return &library.Viewer{ID: user, SeenBefore: func(cutoff time.Time) func(string) time.Time {
+		return s.SeenBefore(user, cutoff)
+	}}
 }
 
 // Recent lists user's history, most recent first, keeping only the entries

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -292,4 +293,80 @@ func TestUnknownSizeIsSpooled(t *testing.T) {
 		t.Fatalf("got %d bytes", len(got))
 	}
 	settle(t, func() bool { return diskBytes(t, dir) == 123 })
+}
+
+func TestPrefetchingIsNotAHitOrAMiss(t *testing.T) {
+	p := newPool(t, t.TempDir(), 1<<20)
+	ahead := Prefetch(t.Context())
+	h, err := p.Open(ahead, "a", static(blob(100, 'a'), nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !h.Missed() {
+		t.Error("the first open did not start a download")
+	}
+	if err := h.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	h.Close()
+	h, err = p.Open(ahead, "a", static(blob(100, 'a'), nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Missed() {
+		t.Error("a cached file was fetched again")
+	}
+	h.Close()
+	if s := p.Stats(); s.Hits != 0 || s.Misses != 0 || s.Prefetched != 1 || s.Files != 1 {
+		t.Errorf("stats %+v", s)
+	}
+	if got := get(t, p, "a", static(nil, nil)); len(got) != 100 {
+		t.Errorf("read %d bytes", len(got))
+	}
+	if s := p.Stats(); s.Hits != 1 {
+		t.Errorf("asking for it after the prefetch: %+v", s)
+	}
+}
+
+func TestWaitReportsAFailedDownload(t *testing.T) {
+	// Not t.TempDir: the download that never ends is still writing when the
+	// test does, and Windows cannot remove an open file.
+	dir, err := os.MkdirTemp("", "cache")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	p := newPool(t, dir, 1<<20)
+	gate := make(chan struct{})
+	h, err := p.Open(t.Context(), "x", func(context.Context) (io.ReadCloser, int64, error) {
+		pr, pw := io.Pipe()
+		go func() {
+			pw.Write(blob(10, 'x'))
+			<-gate
+			pw.CloseWithError(errors.New("cut off"))
+		}()
+		return pr, 100, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	close(gate)
+	if err := h.Wait(t.Context()); err == nil || !strings.Contains(err.Error(), "cut off") {
+		t.Errorf("wait: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	h2, err := p.Open(t.Context(), "y", func(ctx context.Context) (io.ReadCloser, int64, error) {
+		pr, _ := io.Pipe() // never sends anything
+		context.AfterFunc(ctx, func() { pr.Close() })
+		return pr, 100, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h2.Close()
+	if err := h2.Wait(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("wait with a cancelled context: %v", err)
+	}
 }

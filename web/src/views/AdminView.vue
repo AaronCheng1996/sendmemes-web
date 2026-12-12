@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import AppIcon from '../components/AppIcon.vue'
 import { loadMe, me } from '../lib/account'
 import { admin, type CacheStats, type Invite, type Status, type User } from '../lib/api'
-import { ago, locale, msg, t } from '../lib/i18n'
+import { ago, exact, locale, msg, t } from '../lib/i18n'
 import { bytes, toast } from '../lib/ui'
 
 const router = useRouter()
@@ -84,8 +84,43 @@ const seen = (u: User) => (u.disabled ? t('disabled') : t('seen {ago}', { ago: a
 // --- the collection ---------------------------------------------------------------
 
 const POOLS: Record<string, string> = { thumbs: msg('Thumbnails'), media: msg('Pictures and videos') }
-const hitRate = (c: CacheStats) => (c.hits + c.misses ? `${Math.round((c.hits / (c.hits + c.misses)) * 100)}%` : '–')
+/** How many files a pool holds, and how often what was asked for was there. */
+function poolLine(c: CacheStats) {
+  const asked = c.hits + c.misses
+  if (!asked) return t('{n} file|{n} files', { n: c.files })
+  const rate = `${Math.round((c.hits / asked) * 100)}%`
+  return t('{n} file, {rate} found in the cache|{n} files, {rate} found in the cache', { n: c.files, rate })
+}
 const syncing = ref(false)
+
+// While a warm-up runs, its progress is fetched every couple of seconds.
+const warm = computed(() => status.value?.warm)
+let polling = 0
+watch(
+  () => warm.value?.running,
+  (running) => {
+    window.clearTimeout(polling)
+    if (running) polling = window.setTimeout(refreshStatus, 2000)
+  },
+)
+async function refreshStatus() {
+  try {
+    status.value = await admin.status()
+  } catch {
+    // The next look at the page will say what is wrong.
+  }
+  if (status.value?.warm.running) polling = window.setTimeout(refreshStatus, 2000)
+}
+onBeforeUnmount(() => window.clearTimeout(polling))
+
+async function warmNow() {
+  try {
+    await admin.warm()
+  } catch (err) {
+    toast((err as Error).message)
+  }
+  window.setTimeout(refreshStatus, 300)
+}
 
 async function sync() {
   syncing.value = true
@@ -173,7 +208,33 @@ async function sync() {
       <div v-for="c in status.cache" :key="c.name" class="pool">
         <div class="row"><span>{{ POOLS[c.name] ? t(POOLS[c.name]!) : c.name }}</span><b>{{ bytes(c.used) }} / {{ bytes(c.cap) }}</b></div>
         <div class="meter"><i :style="{ width: `${Math.max(0.5, (c.used / c.cap) * 100)}%` }" /></div>
-        <small>{{ t('{n} file, {rate} found in the cache|{n} files, {rate} found in the cache', { n: c.files, rate: hitRate(c) }) }}</small>
+        <small>{{ poolLine(c) }}</small>
+      </div>
+
+      <div v-if="warm" class="pool warm">
+        <div class="row">
+          <span>{{ t('Fetched ahead') }}</span>
+          <button v-if="warm.enabled" class="btn" :disabled="warm.running" @click="warmNow">
+            <AppIcon name="download" :size="18" />{{ warm.running ? t('Fetching') : t('Fetch now') }}
+          </button>
+        </div>
+        <template v-if="!warm.enabled">
+          <small>{{ t('Turned off with CACHE_WARM.') }}</small>
+        </template>
+        <template v-else-if="warm.running">
+          <div class="meter"><i :style="{ width: `${Math.max(0.5, (warm.done / Math.max(1, warm.planned)) * 100)}%` }" /></div>
+          <small>{{ t("Today's picks, the covers and each album's first screen: {done} of {planned}", { done: warm.done, planned: warm.planned }) }}</small>
+        </template>
+        <template v-else-if="warm.finished_at && new Date(warm.finished_at).getFullYear() > 2000">
+          <small>
+            {{ t('{fetched} fetched ({size}), {cached} already here, {failed} failed', {
+              fetched: warm.fetched, size: bytes(warm.bytes), cached: warm.done - warm.fetched - warm.failed, failed: warm.failed,
+            }) }}
+            · <span :title="exact(warm.finished_at)">{{ ago(warm.finished_at) }}</span>
+          </small>
+          <p v-if="warm.error" class="warn">{{ warm.error }}</p>
+        </template>
+        <small v-else>{{ t("Today's picks, the covers and each album's first screen are fetched after each sync and at midnight.") }}</small>
       </div>
     </section>
   </main>

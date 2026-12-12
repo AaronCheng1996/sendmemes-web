@@ -79,6 +79,21 @@ func (s *Service) Open(ctx context.Context, m library.Media, variant string) (*c
 	return nil, library.ErrNotFound
 }
 
+// Warm fetches a rendition of m into the cache ahead of need, unless it is
+// there already. fetched reports whether it had to be fetched, and size how
+// big it is.
+func (s *Service) Warm(ctx context.Context, m library.Media, variant string) (fetched bool, size int64, err error) {
+	h, err := s.Open(cache.Prefetch(ctx), m, variant)
+	if err != nil {
+		return false, 0, err
+	}
+	defer h.Close()
+	if !h.Missed() {
+		return false, h.Size(), nil
+	}
+	return true, h.Size(), h.Wait(ctx)
+}
+
 // Direct streams a file from the source, around the cache.
 func (s *Service) Direct(ctx context.Context, m library.Media, byteRange string) (*library.Stream, error) {
 	return s.src.Open(ctx, m, library.Original, byteRange)

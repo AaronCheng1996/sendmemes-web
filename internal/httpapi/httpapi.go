@@ -22,6 +22,7 @@ import (
 	"github.com/AaronCheng1996/sendmemes-web/internal/history"
 	"github.com/AaronCheng1996/sendmemes-web/internal/library"
 	"github.com/AaronCheng1996/sendmemes-web/internal/media"
+	"github.com/AaronCheng1996/sendmemes-web/internal/warm"
 )
 
 // Server holds what the handlers need.
@@ -33,7 +34,8 @@ type Server struct {
 	Feed     *library.Feed
 	NSFWFeed *library.Feed
 	History  *history.Store
-	App      fs.FS // the built web app
+	Warm     *warm.Warmer // nil when warming the cache is turned off
+	App      fs.FS        // the built web app
 
 	appFiles sync.Map // name -> appFile
 }
@@ -80,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	admin("POST /api/admin/users/{id}/reset", s.resetPassword)
 	admin("GET /api/admin/status", s.status)
 	admin("POST /api/admin/sync", s.syncNow)
+	admin("POST /api/admin/warm", s.warmNow)
 
 	open("/api/", func(w http.ResponseWriter, _ *http.Request) { fail(w, http.StatusNotFound, "not found") })
 	open("/", s.app)
@@ -200,16 +203,8 @@ func (s *Server) feed(w http.ResponseWriter, r *http.Request, u account.User) {
 	if !ok {
 		return
 	}
-	p := rm.feed.Page(rm.snap, r.URL.Query().Get("cursor"), intParam(r, "limit", 12, 200), s.viewer(u))
+	p := rm.feed.Page(rm.snap, r.URL.Query().Get("cursor"), intParam(r, "limit", 12, 200), s.History.Viewer(u.ID))
 	reply(w, map[string]any{"date": p.Date, "daily": p.Daily, "items": toMediaList(rm.snap, p.Items), "next": p.Next})
-}
-
-// viewer is u as the feed sees them: someone who would rather meet what they
-// have not seen yet.
-func (s *Server) viewer(u account.User) *library.Viewer {
-	return &library.Viewer{ID: u.ID, SeenBefore: func(cutoff time.Time) func(string) time.Time {
-		return s.History.SeenBefore(u.ID, cutoff)
-	}}
 }
 
 // seen records files that have been on u's screen, the most recent last.
@@ -309,8 +304,26 @@ func (s *Server) status(w http.ResponseWriter, _ *http.Request, _ account.User) 
 	snap := s.Store.Snapshot()
 	reply(w, map[string]any{
 		"source": s.Source.Name(), "albums": len(snap.Albums), "nsfw_albums": len(snap.NSFW().Albums), "media": snap.MediaCount(),
-		"synced_at": snap.SyncedAt, "sync_error": s.Store.LastError(), "cache": s.Media.Stats(),
+		"synced_at": snap.SyncedAt, "sync_error": s.Store.LastError(), "cache": s.Media.Stats(), "warm": s.warmStatus(),
 	})
+}
+
+func (s *Server) warmStatus() warm.Status {
+	if s.Warm == nil {
+		return warm.Status{}
+	}
+	return s.Warm.Status()
+}
+
+// warmNow starts fetching the day's picks and the covers ahead of need. It
+// answers at once; the status shows how it goes.
+func (s *Server) warmNow(w http.ResponseWriter, _ *http.Request, _ account.User) {
+	if s.Warm == nil {
+		fail(w, http.StatusConflict, "warming the cache is turned off")
+		return
+	}
+	s.Warm.Kick("manual")
+	w.WriteHeader(http.StatusAccepted)
 }
 
 // --- media --------------------------------------------------------------------
