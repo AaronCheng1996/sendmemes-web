@@ -1,6 +1,7 @@
 import { ref, watch, type Ref } from 'vue'
 
 import type { Sort } from './api'
+import type { LangChoice } from './i18n'
 
 /** A ref that remembers its value on this device. */
 function stored<T>(key: string, fallback: T): Ref<T> {
@@ -28,6 +29,8 @@ function stored<T>(key: string, fallback: T): Ref<T> {
 }
 
 export const prefs = {
+  /** 'auto' follows the device. */
+  lang: stored<LangChoice>('lang', 'auto'),
   sort: stored<Sort>('sort', 'recent'),
   muted: stored('muted', true),
   /** Move to the next slide by itself. */

@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useTempl
 
 import { mediaUrl, type Media } from '../lib/api'
 import { isSaved, toggleSaved } from '../lib/account'
+import { t } from '../lib/i18n'
 import { bytes, download, isGif, isLong, share } from '../lib/ui'
 import AppIcon from './AppIcon.vue'
 
@@ -263,7 +264,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="root" class="lb" role="dialog" aria-modal="true" aria-label="檢視圖片" @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp">
+  <div ref="root" class="lb" role="dialog" aria-modal="true" :aria-label="t('Viewer')" @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp">
     <div class="lb__backdrop" :style="backdropStyle" />
 
     <div class="lb__track" :style="trackStyle">
@@ -291,7 +292,7 @@ onBeforeUnmount(() => {
 
     <Transition name="fade">
       <header v-show="chrome" class="lb__top" @pointerdown.stop>
-        <button class="iconbtn" aria-label="關閉" @click="emit('close')"><AppIcon name="close" /></button>
+        <button class="iconbtn" :aria-label="t('Close')" @click="emit('close')"><AppIcon name="close" /></button>
         <span v-if="items.length > 1">{{ index + 1 }} / {{ items.length }}</span>
       </header>
     </Transition>
@@ -303,15 +304,15 @@ onBeforeUnmount(() => {
           <div>{{ current.name }}</div>
           <small>{{ isGif(current) ? 'GIF · ' : '' }}{{ bytes(current.size) }}</small>
         </div>
-        <button class="iconbtn" :class="{ lb__saved: isSaved(current) }" :aria-pressed="isSaved(current)" aria-label="喜歡" @click="toggleSaved(current)"><AppIcon name="heart" :filled="isSaved(current)" /></button>
-        <button class="iconbtn" aria-label="分享" @click="share(current)"><AppIcon name="share" /></button>
-        <button class="iconbtn" aria-label="下載" @click="download(current)"><AppIcon name="download" /></button>
+        <button class="iconbtn" :class="{ lb__saved: isSaved(current) }" :aria-pressed="isSaved(current)" :aria-label="t('Like')" @click="toggleSaved(current)"><AppIcon name="heart" :filled="isSaved(current)" /></button>
+        <button class="iconbtn" :aria-label="t('Share')" @click="share(current)"><AppIcon name="share" /></button>
+        <button class="iconbtn" :aria-label="t('Download')" @click="download(current)"><AppIcon name="download" /></button>
       </footer>
     </Transition>
 
     <template v-if="chrome">
-      <button v-if="index > 0" class="iconbtn lb__arrow lb__arrow--prev" aria-label="上一張" @pointerdown.stop @click="page(-1)"><AppIcon name="back" /></button>
-      <button v-if="index < items.length - 1" class="iconbtn lb__arrow lb__arrow--next" aria-label="下一張" @pointerdown.stop @click="page(1)"><AppIcon name="next" /></button>
+      <button v-if="index > 0" class="iconbtn lb__arrow lb__arrow--prev" :aria-label="t('Previous')" @pointerdown.stop @click="page(-1)"><AppIcon name="back" /></button>
+      <button v-if="index < items.length - 1" class="iconbtn lb__arrow lb__arrow--next" :aria-label="t('Next')" @pointerdown.stop @click="page(1)"><AppIcon name="next" /></button>
     </template>
   </div>
 </template>

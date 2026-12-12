@@ -6,7 +6,8 @@ import AppIcon from '../components/AppIcon.vue'
 import MediaGrid from '../components/MediaGrid.vue'
 import MediaViewer from '../components/MediaViewer.vue'
 import { api, mediaUrl, type AlbumDetail } from '../lib/api'
-import { ago, toast, useViewer } from '../lib/ui'
+import { ago, t } from '../lib/i18n'
+import { toast, useViewer } from '../lib/ui'
 
 const route = useRoute()
 const router = useRouter()
@@ -49,17 +50,17 @@ async function surprise() {
 <template>
   <main class="page">
     <header class="topbar">
-      <button class="iconbtn" aria-label="返回" @click="back"><AppIcon name="back" /></button>
+      <button class="iconbtn" :aria-label="t('Back')" @click="back"><AppIcon name="back" /></button>
       <span class="gap" />
-      <button class="iconbtn" aria-label="隨機換一本" title="隨機換一本" @click="surprise"><AppIcon name="shuffle" /></button>
-      <button v-if="album" class="iconbtn" :aria-label="reader ? '格狀檢視' : '連續閱讀'" :title="reader ? '格狀檢視' : '連續閱讀'" @click="reader = !reader">
+      <button class="iconbtn" :aria-label="t('Another album at random')" :title="t('Another album at random')" @click="surprise"><AppIcon name="shuffle" /></button>
+      <button v-if="album" class="iconbtn" :aria-label="reader ? t('Grid') : t('Read in a strip')" :title="reader ? t('Grid') : t('Read in a strip')" @click="reader = !reader">
         <AppIcon :name="reader ? 'grid' : 'reader'" />
       </button>
     </header>
 
     <div v-if="error" class="state">
-      <strong>打不開這本相簿</strong>{{ error }}
-      <button class="btn" @click="load"><AppIcon name="refresh" :size="18" />再試一次</button>
+      <strong>{{ t("Couldn't open this album") }}</strong>{{ error }}
+      <button class="btn" @click="load"><AppIcon name="refresh" :size="18" />{{ t('Try again') }}</button>
     </div>
     <div v-else-if="!album" class="state"><span class="spinner" /></div>
 
@@ -68,14 +69,14 @@ async function surprise() {
         <h1>{{ album.name }}</h1>
         <p>
           <span v-if="album.nsfw" class="nsfw">NSFW</span>
-          {{ album.count }} 個檔案　{{ ago(album.updated_at) }}更新
-          <template v-if="album.likes">　♥ {{ album.likes }}</template>
-          <template v-if="album.folder">　{{ album.folder }}</template>
+          {{ t('{n} file|{n} files', { n: album.count }) }} · {{ t('updated {ago}', { ago: ago(album.updated_at) }) }}
+          <template v-if="album.likes"> · ♥ {{ album.likes }}</template>
+          <template v-if="album.folder"> · {{ album.folder }}</template>
         </p>
       </div>
       <div v-if="videos && videos < album.count" class="chips">
         <button v-for="k in ['', 'image', 'video'] as const" :key="k" class="chip" :class="{ 'chip--on': kind === k }" @click="kind = k">
-          {{ k === '' ? '全部' : k === 'image' ? `圖片 ${album.count - videos}` : `影片 ${videos}` }}
+          {{ k === '' ? t('All') : k === 'image' ? t('Pictures {n}', { n: album.count - videos }) : t('Videos {n}', { n: videos }) }}
         </button>
       </div>
 

@@ -2,6 +2,7 @@ import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { mediaUrl, type Media } from './api'
+import { t } from './i18n'
 
 // --- toast --------------------------------------------------------------------
 
@@ -20,15 +21,6 @@ export function bytes(n: number): string {
   if (n < 1024 * 1024) return `${Math.max(n ? 1 : 0, Math.round(n / 1024))} KB`
   if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(n < 10 * 1024 ** 2 ? 1 : 0)} MB`
   return `${(n / 1024 ** 3).toFixed(1)} GB`
-}
-
-export function ago(iso: string): string {
-  const s = (Date.now() - new Date(iso).getTime()) / 1000
-  if (s < 60) return '剛剛'
-  if (s < 3600) return `${Math.floor(s / 60)} 分鐘前`
-  if (s < 86400) return `${Math.floor(s / 3600)} 小時前`
-  if (s < 86400 * 30) return `${Math.floor(s / 86400)} 天前`
-  return new Date(iso).toLocaleDateString('zh-TW')
 }
 
 export const isGif = (m: Media) => /\.gif$/i.test(m.name)
@@ -112,7 +104,7 @@ export async function share(m: Media) {
     }
     if (m.kind === 'image' && !isGif(m) && navigator.clipboard?.write) {
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': toPng(blob) })])
-      toast('已複製圖片，可以直接貼上')
+      toast(t('Picture copied. Paste it anywhere.'))
       return
     }
     download(m)
@@ -121,7 +113,7 @@ export async function share(m: Media) {
     if (name === 'AbortError') return
     // Phones only allow sharing right after a tap, and the download may have
     // outlasted that. The file is cached now, so a second tap is quick enough.
-    toast(name === 'NotAllowedError' ? '準備好了，再按一次分享' : '分享失敗')
+    toast(name === 'NotAllowedError' ? t('Ready. Tap Share again.') : t("Couldn't share it."))
   }
 }
 

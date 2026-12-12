@@ -4,6 +4,7 @@ import { ref } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import { forgetPictures, loadMe, me, signOut } from '../lib/account'
 import { api } from '../lib/api'
+import { msg, t, type LangChoice } from '../lib/i18n'
 import { prefs } from '../lib/prefs'
 import { bytes, toast } from '../lib/ui'
 
@@ -20,7 +21,7 @@ async function changePassword() {
     await api.changePassword(old.value, next.value)
     changing.value = false
     old.value = next.value = ''
-    toast('密碼已更新，其他裝置都登出了')
+    toast(t('Password changed. Your other devices are signed out.'))
   } catch (err) {
     error.value = (err as Error).message
   }
@@ -64,48 +65,60 @@ void measure()
 
 async function clearDevice() {
   await forgetPictures()
-  toast('已清除這台裝置的圖片快取')
+  toast(t('Cleared the pictures kept on this device.'))
   await measure()
 }
+
+const LANGS: { value: LangChoice; label: string }[] = [
+  { value: 'auto', label: msg('As the device') },
+  { value: 'en', label: 'English' },
+  { value: 'zh', label: '中文' },
+]
 </script>
 
 <template>
   <main class="page">
-    <header class="topbar"><h1>設定</h1></header>
+    <header class="topbar"><h1>{{ t('Settings') }}</h1></header>
 
     <section v-if="me" class="group">
-      <h2>帳號</h2>
-      <div class="row"><b>{{ me.name }}</b><button class="btn" @click="attempt(signOut)">登出</button></div>
-      <button v-if="!changing" class="row link" @click="changing = true">變更密碼<AppIcon name="next" :size="18" /></button>
+      <h2>{{ t('Account') }}</h2>
+      <div class="row"><b>{{ me.name }}</b><button class="btn" @click="attempt(signOut)">{{ t('Sign out') }}</button></div>
+      <button v-if="!changing" class="row link" @click="changing = true">{{ t('Change password') }}<AppIcon name="next" :size="18" /></button>
       <form v-else class="form" @submit.prevent="changePassword">
         <input :value="me.name" autocomplete="username" hidden />
-        <input v-model="old" class="field" type="password" placeholder="目前的密碼" aria-label="目前的密碼" autocomplete="current-password" />
-        <input v-model="next" class="field" type="password" placeholder="新密碼，至少 8 個字" aria-label="新密碼，至少 8 個字" autocomplete="new-password" />
+        <input v-model="old" class="field" type="password" :placeholder="t('Current password')" :aria-label="t('Current password')" autocomplete="current-password" />
+        <input v-model="next" class="field" type="password" :placeholder="t('New password, 8 characters or more')" :aria-label="t('New password, 8 characters or more')" autocomplete="new-password" />
         <p v-if="error" class="warn" role="alert">{{ error }}</p>
-        <button class="btn btn--primary" :disabled="!old || [...next].length < 8">更新密碼</button>
+        <button class="btn btn--primary" :disabled="!old || [...next].length < 8">{{ t('Change password') }}</button>
       </form>
-      <RouterLink v-if="me.admin" class="row link" to="/admin">管理朋友與收藏<AppIcon name="next" :size="18" /></RouterLink>
+      <RouterLink v-if="me.admin" class="row link" to="/admin">{{ t('Friends and the collection') }}<AppIcon name="next" :size="18" /></RouterLink>
     </section>
 
     <section class="group">
-      <h2>播放</h2>
-      <label class="row"><span>自動播放下一張</span><input v-model="prefs.auto.value" type="checkbox" /></label>
-      <label class="row"><span>影片預設靜音</span><input v-model="prefs.muted.value" type="checkbox" /></label>
+      <h2>{{ t('Playing') }}</h2>
+      <label class="row"><span>{{ t('Move on to the next one by itself') }}</span><input v-model="prefs.auto.value" type="checkbox" /></label>
+      <label class="row"><span>{{ t('Start videos muted') }}</span><input v-model="prefs.muted.value" type="checkbox" /></label>
+      <label class="row">
+        <span>{{ t('Language') }}</span>
+        <select v-model="prefs.lang.value" class="chip">
+          <option v-for="l in LANGS" :key="l.value" :value="l.value">{{ l.value === 'auto' ? t(l.label) : l.label }}</option>
+        </select>
+      </label>
     </section>
 
     <section v-if="me?.nsfw" class="group">
       <h2>NSFW</h2>
-      <label class="row"><span>顯示 NSFW 內容</span><input type="checkbox" :checked="me.show_nsfw" @change="setNsfw" /></label>
-      <p>打開後，推薦、相簿和喜歡的上方會有切換鈕，兩邊不會混在一起。每次打開網站都從一般內容開始。</p>
+      <label class="row"><span>{{ t('Show NSFW albums') }}</span><input type="checkbox" :checked="me.show_nsfw" @change="setNsfw" /></label>
+      <p>{{ t('When on, the feed, albums and likes get a switch at the top, and the two never mix. The site always opens on the regular ones.') }}</p>
     </section>
 
     <section class="group">
-      <h2>這台裝置的快取</h2>
+      <h2>{{ t('Kept on this device') }}</h2>
       <div v-if="onDevice" class="row">
-        <span>{{ onDevice.files }} 張圖，{{ bytes(onDevice.used) }}</span>
-        <button class="btn" :disabled="!onDevice.files" @click="clearDevice">清除</button>
+        <span>{{ t('{n} picture, {size}|{n} pictures, {size}', { n: onDevice.files, size: bytes(onDevice.used) }) }}</span>
+        <button class="btn" :disabled="!onDevice.files" @click="clearDevice">{{ t('Clear') }}</button>
       </div>
-      <p v-else>用 https 開啟時，看過的圖會留在裝置上。目前使用瀏覽器的一般快取。</p>
+      <p v-else>{{ t("Opened over HTTPS, the pictures you've seen stay on the device. For now the browser's own cache keeps them.") }}</p>
     </section>
   </main>
 </template>

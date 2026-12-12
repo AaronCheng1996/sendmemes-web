@@ -5,7 +5,8 @@ import { useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import { loadMe, me } from '../lib/account'
 import { admin, type CacheStats, type Invite, type Status, type User } from '../lib/api'
-import { ago, bytes, toast } from '../lib/ui'
+import { ago, locale, msg, t } from '../lib/i18n'
+import { bytes, toast } from '../lib/ui'
 
 const router = useRouter()
 const users = shallowRef<User[]>([])
@@ -50,19 +51,19 @@ function show(title: string, made: Invite) {
 const invite = () =>
   attempt(async () => {
     const who = note.value.trim()
-    show(who ? `給 ${who} 的邀請連結` : '邀請連結', await admin.invite(who, nsfw.value))
+    show(who ? t('Invitation for {name}', { name: who }) : t('Invitation link'), await admin.invite(who, nsfw.value))
     note.value = ''
     nsfw.value = false
   })
 
-const reset = (u: User) => attempt(async () => show(`${u.name} 的重設密碼連結`, await admin.reset(u.id)))
+const reset = (u: User) => attempt(async () => show(t('New password link for {name}', { name: u.name }), await admin.reset(u.id)))
 
 async function copy() {
   try {
     await navigator.clipboard.writeText(link.value!.url)
-    toast('已複製連結')
+    toast(t('Link copied'))
   } catch {
-    toast('沒辦法自動複製，請長按連結')
+    toast(t("Couldn't copy it. Long-press the link instead."))
   }
 }
 
@@ -75,14 +76,14 @@ const edit = (u: User, change: Parameters<typeof admin.edit>[1]) =>
   })
 
 function remove(u: User) {
-  if (window.confirm(`刪除 ${u.name} 的帳號？按過的喜歡也會一起刪掉。`)) void attempt(() => admin.remove(u.id))
+  if (window.confirm(t("Delete {name}'s account? Their likes go with it.", { name: u.name }))) void attempt(() => admin.remove(u.id))
 }
 
-const seen = (u: User) => (u.disabled ? '已停用' : `${ago(u.seen_at)}登入`)
+const seen = (u: User) => (u.disabled ? t('disabled') : t('seen {ago}', { ago: ago(u.seen_at) }))
 
 // --- the collection ---------------------------------------------------------------
 
-const POOLS: Record<string, string> = { thumbs: '縮圖', media: '原圖與影片' }
+const POOLS: Record<string, string> = { thumbs: msg('Thumbnails'), media: msg('Pictures and videos') }
 const hitRate = (c: CacheStats) => (c.hits + c.misses ? `${Math.round((c.hits / (c.hits + c.misses)) * 100)}%` : '–')
 const syncing = ref(false)
 
@@ -90,7 +91,7 @@ async function sync() {
   syncing.value = true
   await attempt(async () => {
     await admin.sync()
-    toast('同步完成')
+    toast(t('Synced'))
   })
   syncing.value = false
 }
@@ -99,80 +100,80 @@ async function sync() {
 <template>
   <main class="page">
     <header class="topbar">
-      <button class="iconbtn" aria-label="返回" @click="router.push('/settings')"><AppIcon name="back" /></button>
-      <h1>管理</h1>
+      <button class="iconbtn" :aria-label="t('Back')" @click="router.push('/settings')"><AppIcon name="back" /></button>
+      <h1>{{ t('Friends and the collection') }}</h1>
     </header>
     <div v-if="error" class="state">
-      <strong>載入失敗</strong>{{ error }}
-      <button class="btn" @click="load"><AppIcon name="refresh" :size="18" />再試一次</button>
+      <strong>{{ t("Couldn't load") }}</strong>{{ error }}
+      <button class="btn" @click="load"><AppIcon name="refresh" :size="18" />{{ t('Try again') }}</button>
     </div>
 
     <section v-if="link" class="group link">
       <h2>{{ link.title }}</h2>
       <code>{{ link.url }}</code>
-      <button class="btn btn--primary" @click="copy"><AppIcon name="copy" :size="18" />複製連結</button>
-      <p>只能用一次，7 天內有效。離開這一頁就看不到了。</p>
+      <button class="btn btn--primary" @click="copy"><AppIcon name="copy" :size="18" />{{ t('Copy link') }}</button>
+      <p>{{ t("It works once, for 7 days. Once you leave this page it can't be shown again.") }}</p>
     </section>
 
     <section class="group">
-      <h2>邀請朋友</h2>
+      <h2>{{ t('Invite a friend') }}</h2>
       <form @submit.prevent="invite">
-        <input v-model="note" class="field" placeholder="給誰的？（自己看的備註）" aria-label="給誰的" maxlength="60" />
-        <label class="row"><span>可以看 NSFW</span><input v-model="nsfw" type="checkbox" /></label>
-        <button class="btn btn--primary"><AppIcon name="people" :size="18" />產生邀請連結</button>
+        <input v-model="note" class="field" :placeholder="t('Who is it for? (a note for you)')" :aria-label="t('Who is it for?')" maxlength="60" />
+        <label class="row"><span>{{ t('May see NSFW') }}</span><input v-model="nsfw" type="checkbox" /></label>
+        <button class="btn btn--primary"><AppIcon name="people" :size="18" />{{ t('Make an invitation link') }}</button>
       </form>
       <div v-for="i in invites" :key="i.id" class="row invite">
         <span>
-          {{ i.note || (i.admin ? '管理員' : '未命名的邀請') }}
-          <small>{{ i.nsfw ? 'NSFW　' : '' }}{{ new Date(i.expires_at).toLocaleDateString('zh-TW') }} 到期</small>
+          {{ i.note || (i.admin ? t('Admin') : t('Unnamed invitation')) }}
+          <small>{{ i.nsfw ? 'NSFW · ' : '' }}{{ t('expires {date}', { date: new Date(i.expires_at).toLocaleDateString(locale) }) }}</small>
         </span>
-        <button class="btn" @click="attempt(() => admin.revoke(i.id))">收回</button>
+        <button class="btn" @click="attempt(() => admin.revoke(i.id))">{{ t('Withdraw') }}</button>
       </div>
     </section>
 
     <section class="group">
-      <h2>帳號</h2>
+      <h2>{{ t('Accounts') }}</h2>
       <details v-for="u in users" :key="u.id" class="user" :class="{ 'user--off': u.disabled }">
         <summary class="row">
           <span>
-            <b>{{ u.name }}</b> <small>{{ u.id === me?.id ? '你' : seen(u) }}</small>
+            <b>{{ u.name }}</b> <small>{{ u.id === me?.id ? t('you') : seen(u) }}</small>
           </span>
           <span class="tags">
-            <i v-if="u.admin">管理員</i>
+            <i v-if="u.admin">{{ t('Admin') }}</i>
             <i v-if="u.nsfw" class="tags__nsfw">NSFW</i>
             <AppIcon name="down" :size="18" />
           </span>
         </summary>
-        <label class="row"><span>可以看 NSFW</span><input type="checkbox" :checked="u.nsfw" @change="edit(u, { nsfw: !u.nsfw })" /></label>
+        <label class="row"><span>{{ t('May see NSFW') }}</span><input type="checkbox" :checked="u.nsfw" @change="edit(u, { nsfw: !u.nsfw })" /></label>
         <template v-if="u.id !== me?.id">
-          <label class="row"><span>管理員</span><input type="checkbox" :checked="u.admin" @change="edit(u, { admin: !u.admin })" /></label>
+          <label class="row"><span>{{ t('Admin') }}</span><input type="checkbox" :checked="u.admin" @change="edit(u, { admin: !u.admin })" /></label>
           <div class="actions">
-            <button class="btn" @click="reset(u)">重設密碼</button>
-            <button class="btn" @click="edit(u, { disabled: !u.disabled })">{{ u.disabled ? '重新啟用' : '停用' }}</button>
-            <button class="btn btn--danger" @click="remove(u)">刪除</button>
+            <button class="btn" @click="reset(u)">{{ t('New password link') }}</button>
+            <button class="btn" @click="edit(u, { disabled: !u.disabled })">{{ u.disabled ? t('Enable') : t('Disable') }}</button>
+            <button class="btn btn--danger" @click="remove(u)">{{ t('Delete') }}</button>
           </div>
         </template>
       </details>
     </section>
 
     <section v-if="status" class="group">
-      <h2>收藏</h2>
-      <div class="row"><span>相簿</span><b>{{ status.albums }}</b></div>
-      <div class="row"><span>其中 NSFW</span><b>{{ status.nsfw_albums }}</b></div>
-      <div class="row"><span>圖片與影片</span><b>{{ status.media }}</b></div>
+      <h2>{{ t('Collection') }}</h2>
+      <div class="row"><span>{{ t('Albums') }}</span><b>{{ status.albums }}</b></div>
+      <div class="row"><span>{{ t('of which NSFW') }}</span><b>{{ status.nsfw_albums }}</b></div>
+      <div class="row"><span>{{ t('Pictures and videos') }}</span><b>{{ status.media }}</b></div>
       <div class="row">
-        <span>上次同步 <small>{{ new Date(status.synced_at).getFullYear() > 2000 ? ago(status.synced_at) : '尚未同步' }}</small></span>
-        <button class="btn" :disabled="syncing" @click="sync"><AppIcon name="refresh" :size="18" />{{ syncing ? '同步中' : '立即同步' }}</button>
+        <span>{{ t('Last sync') }} <small>{{ new Date(status.synced_at).getFullYear() > 2000 ? ago(status.synced_at) : t('not yet') }}</small></span>
+        <button class="btn" :disabled="syncing" @click="sync"><AppIcon name="refresh" :size="18" />{{ syncing ? t('Syncing') : t('Sync now') }}</button>
       </div>
-      <p v-if="status.sync_error" class="warn">同步失敗，目前顯示的是上次的內容：{{ status.sync_error }}</p>
+      <p v-if="status.sync_error" class="warn">{{ t('The last sync failed, so this is the library as it was: {error}', { error: status.sync_error }) }}</p>
     </section>
 
     <section v-if="status" class="group">
-      <h2>伺服器快取</h2>
+      <h2>{{ t('Cache on the server') }}</h2>
       <div v-for="c in status.cache" :key="c.name" class="pool">
-        <div class="row"><span>{{ POOLS[c.name] ?? c.name }}</span><b>{{ bytes(c.used) }} / {{ bytes(c.cap) }}</b></div>
+        <div class="row"><span>{{ POOLS[c.name] ? t(POOLS[c.name]!) : c.name }}</span><b>{{ bytes(c.used) }} / {{ bytes(c.cap) }}</b></div>
         <div class="meter"><i :style="{ width: `${Math.max(0.5, (c.used / c.cap) * 100)}%` }" /></div>
-        <small>{{ c.files }} 個檔案，命中率 {{ hitRate(c) }}</small>
+        <small>{{ t('{n} file, {rate} found in the cache|{n} files, {rate} found in the cache', { n: c.files, rate: hitRate(c) }) }}</small>
       </div>
     </section>
   </main>

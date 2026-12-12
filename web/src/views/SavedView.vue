@@ -7,6 +7,7 @@ import MediaViewer from '../components/MediaViewer.vue'
 import RoomSwitch from '../components/RoomSwitch.vue'
 import { room } from '../lib/account'
 import { api, type Media } from '../lib/api'
+import { t } from '../lib/i18n'
 import { useViewer } from '../lib/ui'
 
 const viewer = useViewer()
@@ -34,17 +35,17 @@ watch(room, load, { immediate: true })
 <template>
   <main class="page">
     <header class="topbar">
-      <h1>喜歡</h1>
+      <h1>{{ t('Liked') }}</h1>
       <RoomSwitch class="right" />
     </header>
     <div v-if="error" class="state">
-      <strong>載入失敗</strong>{{ error }}
-      <button class="btn" @click="load"><AppIcon name="refresh" :size="18" />再試一次</button>
+      <strong>{{ t("Couldn't load") }}</strong>{{ error }}
+      <button class="btn" @click="load"><AppIcon name="refresh" :size="18" />{{ t('Try again') }}</button>
     </div>
     <div v-else-if="!loaded" class="state"><span class="spinner" /></div>
     <div v-else-if="!items.length" class="state">
-      <strong>還沒有喜歡的圖</strong>在推薦頁點兩下，就會收進這裡
-      <RouterLink to="/" class="btn btn--primary">去看推薦</RouterLink>
+      <strong>{{ t('Nothing liked yet') }}</strong>{{ t('Double-tap a picture in the feed to keep it here.') }}
+      <RouterLink to="/" class="btn btn--primary">{{ t('Go to the feed') }}</RouterLink>
     </div>
     <MediaGrid v-else :items="items" @open="viewer.open" />
 

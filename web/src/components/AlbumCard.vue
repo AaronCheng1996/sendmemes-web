@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 
 import { mediaUrl, type Album } from '../lib/api'
-import { ago } from '../lib/ui'
+import { ago } from '../lib/i18n'
 import AppIcon from './AppIcon.vue'
 
 const props = defineProps<{ album: Album }>()
@@ -19,7 +19,7 @@ const isNew = computed(() => Date.now() - new Date(props.album.updated_at).getTi
       <span class="card__count">{{ album.count }}</span>
     </div>
     <div class="card__name">{{ album.name }}</div>
-    <div class="card__meta">{{ ago(album.updated_at) }}<template v-if="album.likes">　♥ {{ album.likes }}</template></div>
+    <div class="card__meta">{{ ago(album.updated_at) }}<template v-if="album.likes"> · ♥ {{ album.likes }}</template></div>
   </RouterLink>
 </template>
 

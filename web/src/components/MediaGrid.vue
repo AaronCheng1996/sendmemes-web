@@ -2,6 +2,7 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 
 import { mediaUrl, type Media } from '../lib/api'
+import { t } from '../lib/i18n'
 import { isGif, useSentinel } from '../lib/ui'
 import AppIcon from './AppIcon.vue'
 
@@ -30,7 +31,7 @@ watch(
   <div class="grid">
     <button v-for="(m, i) in shown" :key="m.id" class="cell" :aria-label="m.name" @click="$emit('open', i)">
       <img v-if="!broken.has(m.id)" :src="mediaUrl(m, 'thumb')" alt="" loading="lazy" decoding="async" @error="broken.add(m.id)" />
-      <span v-if="m.kind === 'video'" class="cell__tag"><AppIcon name="play" :size="12" filled />影片</span>
+      <span v-if="m.kind === 'video'" class="cell__tag"><AppIcon name="play" :size="12" filled />{{ t('Video') }}</span>
       <span v-else-if="isGif(m)" class="cell__tag">GIF</span>
     </button>
   </div>

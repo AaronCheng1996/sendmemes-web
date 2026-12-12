@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { canSwitchRoom, room } from '../lib/account'
+import { t } from '../lib/i18n'
 </script>
 
 <template>
-  <div v-if="canSwitchRoom" class="rooms" role="group" aria-label="要看的內容">
-    <button :class="{ on: !room }" :aria-pressed="!room" @click="room = ''">一般</button>
+  <div v-if="canSwitchRoom" class="rooms" role="group" :aria-label="t('Which albums')">
+    <button :class="{ on: !room }" :aria-pressed="!room" @click="room = ''">{{ t('Regular') }}</button>
     <button class="rooms__nsfw" :class="{ on: room }" :aria-pressed="!!room" @click="room = 'nsfw'">NSFW</button>
   </div>
 </template>

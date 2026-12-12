@@ -6,6 +6,7 @@ import MediaViewer from '../components/MediaViewer.vue'
 import RoomSwitch from '../components/RoomSwitch.vue'
 import { isSaved, room, toggleSaved } from '../lib/account'
 import { api, mediaUrl, type Media } from '../lib/api'
+import { shortDate, t } from '../lib/i18n'
 import { prefs } from '../lib/prefs'
 import { isGif, isLong, share, toast, useViewer } from '../lib/ui'
 
@@ -37,10 +38,7 @@ const running = computed(() => onScreen.value && tabVisible.value && viewer.inde
 
 const current = computed(() => slides.value[active.value])
 const inDaily = computed(() => active.value < daily.value)
-const dateLabel = computed(() => {
-  const [, m, d] = date.value.split('-')
-  return d ? `${Number(m)} 月 ${Number(d)} 日` : ''
-})
+const dateLabel = computed(() => (date.value ? shortDate(date.value) : ''))
 
 // --- loading --------------------------------------------------------------------
 
@@ -186,7 +184,7 @@ watch([active, running, prefs.auto, slides], () => {
 
 function toggleAuto() {
   prefs.auto.value = !prefs.auto.value
-  toast(prefs.auto.value ? '自動播放下一張：開' : '自動播放下一張：關')
+  toast(prefs.auto.value ? t('Moving on by itself') : t('Staying on each one'))
 }
 
 // --- tapping ----------------------------------------------------------------------
@@ -257,14 +255,14 @@ onBeforeUnmount(() => {
         <template v-if="Math.abs(i - active) <= 2">
           <div v-if="!m" class="done">
             <img src="/icon.svg" alt="" width="72" height="72" />
-            <h2>今天的推薦看完了</h2>
-            <p>明天會換一批。<br />繼續往下滑，隨機逛整個收藏。</p>
-            <RouterLink to="/albums" class="btn">逛相簿</RouterLink>
+            <h2>{{ t("That's all of today's picks") }}</h2>
+            <p>{{ t('New ones arrive tomorrow.') }}<br />{{ t('Keep swiping to wander through the whole collection.') }}</p>
+            <RouterLink to="/albums" class="btn">{{ t('Browse albums') }}</RouterLink>
           </div>
 
           <template v-else>
             <img v-if="Math.abs(i - active) <= 1" class="slide__bg" :src="mediaUrl(m, 'thumb')" alt="" @error="($event.target as HTMLElement).hidden = true" />
-            <div v-if="broken.has(m.id)" class="state slide__broken"><strong>這個檔案打不開</strong>格式不支援，或暫時抓不到</div>
+            <div v-if="broken.has(m.id)" class="state slide__broken"><strong>{{ t("This file won't open") }}</strong>{{ t("Its format isn't supported, or it can't be fetched right now.") }}</div>
             <video
               v-else-if="m.kind === 'video'"
               :ref="(el) => setVideo(i, el)"
@@ -292,7 +290,7 @@ onBeforeUnmount(() => {
               @error="broken.add(m.id)"
             />
             <AppIcon v-if="m.kind === 'video' && i === active && paused" class="slide__paused" name="play" :size="72" filled />
-            <button v-if="longOnes.has(m.id)" class="slide__long" @click="viewer.open(0)"><AppIcon name="reader" :size="18" />長圖，點開看完整版</button>
+            <button v-if="longOnes.has(m.id)" class="slide__long" @click="viewer.open(0)"><AppIcon name="reader" :size="18" />{{ t('A long one. Tap to read it all') }}</button>
 
             <div class="slide__info">
               <RouterLink class="slide__album" :to="`/album/${m.album_id}`">{{ m.album_name }}</RouterLink>
@@ -309,16 +307,19 @@ onBeforeUnmount(() => {
     <div v-if="!slides.length" class="state feed__state">
       <span v-if="loading" class="spinner" />
       <template v-else-if="error">
-        <strong>載入失敗</strong>{{ error }}
-        <button class="btn" @click="start"><AppIcon name="refresh" :size="18" />再試一次</button>
+        <strong>{{ t("Couldn't load") }}</strong>{{ error }}
+        <button class="btn" @click="start"><AppIcon name="refresh" :size="18" />{{ t('Try again') }}</button>
       </template>
-      <template v-else><strong>這裡還沒有東西</strong>同步完成後就會出現<button class="btn" @click="start">重新整理</button></template>
+      <template v-else>
+        <strong>{{ t('Nothing here yet') }}</strong>{{ t('It will show up once the library has synced.') }}
+        <button class="btn" @click="start">{{ t('Refresh') }}</button>
+      </template>
     </div>
 
     <header class="feed__top">
       <template v-if="slides.length">
-        <strong>{{ inDaily ? '今日推薦' : '隨機逛' }}</strong>
-        <span v-if="inDaily">{{ dateLabel }}　{{ active + 1 }} / {{ daily }}</span>
+        <strong>{{ inDaily ? t("Today's picks") : t('At random') }}</strong>
+        <span v-if="inDaily">{{ dateLabel }} · {{ active + 1 }} / {{ daily }}</span>
       </template>
       <RoomSwitch class="feed__room" />
     </header>
@@ -326,25 +327,25 @@ onBeforeUnmount(() => {
 
     <div v-if="current" class="rail">
       <button class="rail__btn" :class="{ 'rail__btn--on': isSaved(current) }" :aria-pressed="isSaved(current)" @click="toggleSaved(current)">
-        <span><AppIcon name="heart" :size="28" :filled="isSaved(current)" /></span>喜歡
+        <span><AppIcon name="heart" :size="28" :filled="isSaved(current)" /></span>{{ t('Like') }}
       </button>
       <RouterLink class="rail__btn" :to="`/album/${current.album_id}`">
-        <span><AppIcon name="albums" :size="26" /></span>相簿
+        <span><AppIcon name="albums" :size="26" /></span>{{ t('Album') }}
       </RouterLink>
       <button class="rail__btn" @click="share(current)">
-        <span><AppIcon name="share" :size="26" /></span>分享
+        <span><AppIcon name="share" :size="26" /></span>{{ t('Share') }}
       </button>
       <button v-if="current.kind === 'video'" class="rail__btn" @click="prefs.muted.value = !prefs.muted.value">
-        <span><AppIcon :name="prefs.muted.value ? 'mute' : 'volume'" :size="26" /></span>{{ prefs.muted.value ? '靜音' : '聲音' }}
+        <span><AppIcon :name="prefs.muted.value ? 'mute' : 'volume'" :size="26" /></span>{{ prefs.muted.value ? t('Muted') : t('Sound') }}
       </button>
       <button class="rail__btn" :class="{ 'rail__btn--auto': prefs.auto.value }" :aria-pressed="prefs.auto.value" @click="toggleAuto">
-        <span><AppIcon name="auto" :size="24" :filled="prefs.auto.value" /></span>自動
+        <span><AppIcon name="auto" :size="24" :filled="prefs.auto.value" /></span>{{ t('Auto') }}
       </button>
     </div>
 
     <div v-if="slides.length" class="arrows">
-      <button class="iconbtn" aria-label="上一張" :disabled="active === 0" @click="go(-1)"><AppIcon name="up" /></button>
-      <button class="iconbtn" aria-label="下一張" @click="go(1)"><AppIcon name="down" /></button>
+      <button class="iconbtn" :aria-label="t('Previous')" :disabled="active === 0" @click="go(-1)"><AppIcon name="up" /></button>
+      <button class="iconbtn" :aria-label="t('Next')" @click="go(1)"><AppIcon name="down" /></button>
     </div>
 
     <div v-if="current?.kind === 'video'" class="feed__time"><i :style="{ transform: `scaleX(${progress})` }" /></div>

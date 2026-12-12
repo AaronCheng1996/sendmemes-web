@@ -1,27 +1,28 @@
 <script setup lang="ts">
+import { msg, t } from '../lib/i18n'
 import AppIcon, { type IconName } from './AppIcon.vue'
 
 const tabs: { to: string; label: string; icon: IconName }[] = [
-  { to: '/', label: '推薦', icon: 'home' },
-  { to: '/albums', label: '相簿', icon: 'albums' },
-  { to: '/saved', label: '喜歡', icon: 'heart' },
-  { to: '/settings', label: '設定', icon: 'settings' },
+  { to: '/', label: msg('Feed'), icon: 'home' },
+  { to: '/albums', label: msg('Albums'), icon: 'albums' },
+  { to: '/saved', label: msg('Liked'), icon: 'heart' },
+  { to: '/settings', label: msg('Settings'), icon: 'settings' },
 ]
 </script>
 
 <template>
-  <nav class="nav" aria-label="主選單">
+  <nav class="nav" :aria-label="t('Main')">
     <div class="nav__logo"><img src="/icon.svg" alt="" width="32" height="32" /> SendMemes</div>
     <RouterLink
-      v-for="t in tabs"
-      :key="t.to"
-      :to="t.to"
+      v-for="tab in tabs"
+      :key="tab.to"
+      :to="tab.to"
       class="nav__tab"
-      :class="{ 'nav__tab--on': (t.to === '/albums' && $route.name === 'album') || (t.to === '/settings' && $route.name === 'admin') }"
+      :class="{ 'nav__tab--on': (tab.to === '/albums' && $route.name === 'album') || (tab.to === '/settings' && $route.name === 'admin') }"
       exact-active-class="nav__tab--on"
     >
-      <AppIcon :name="t.icon" :size="22" />
-      <span>{{ t.label }}</span>
+      <AppIcon :name="tab.icon" :size="22" />
+      <span>{{ t(tab.label) }}</span>
     </RouterLink>
   </nav>
 </template>

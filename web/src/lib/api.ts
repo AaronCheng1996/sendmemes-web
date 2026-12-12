@@ -1,3 +1,5 @@
+import { msg, t } from './i18n'
+
 export interface Media {
   id: string
   kind: 'image' | 'video'
@@ -101,18 +103,23 @@ export type Room = '' | 'nsfw'
 /** What to do when the session has run out. main.ts points it at the login page. */
 export const session = { expired: () => {} }
 
+/** The server's errors, put into words. */
 const MESSAGES: Record<string, string> = {
-  'wrong name or password': '名稱或密碼不對',
-  'too many attempts': '錯太多次了，過 15 分鐘再試',
-  'invitation not valid': '這個連結已經用過或過期了',
-  'name not allowed': '名稱請用 24 個字以內的文字或數字，不能有空格',
-  'name taken': '這個名稱有人用了',
-  'password too short': '密碼至少要 8 個字',
-  'sign in first': '請先登入',
-  'album not found': '找不到這本相簿',
-  'the library is empty': '這裡還沒有相簿',
-  'sync failed': '同步失敗',
-  'could not save': '伺服器存不了資料',
+  'wrong name or password': msg('Wrong name or password.'),
+  'too many attempts': msg('Too many tries. Wait 15 minutes and try again.'),
+  'invitation not valid': msg('This link has been used or has expired.'),
+  'name not allowed': msg('Use up to 24 letters or digits for a name, without spaces.'),
+  'name taken': msg('That name is taken.'),
+  'password too short': msg('The password needs at least 8 characters.'),
+  'sign in first': msg('Please sign in first.'),
+  'album not found': msg('That album does not exist.'),
+  'not found': msg('That does not exist (any more).'),
+  'the library is empty': msg('There are no albums here yet.'),
+  'sync failed': msg('The sync failed.'),
+  'could not save': msg('The server could not save that.'),
+  'invalid request': msg('The server did not understand that.'),
+  'admins only': msg('Only admins can do that.'),
+  'not your own account': msg('Not on your own account.'),
 }
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
@@ -120,12 +127,15 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     res = await fetch(path, init)
   } catch {
-    throw new Error('連不上伺服器')
+    throw new Error(t("Can't reach the server."))
   }
   if (res.status === 401) session.expired()
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string }
-    throw new Error(MESSAGES[body.error ?? ''] ?? body.error ?? `伺服器回應 ${res.status}`)
+    const known = MESSAGES[body.error ?? '']
+    // Anything unforeseen is still said in the app's language, with the
+    // server's own words after it for whoever has to look into it.
+    throw new Error(known ? t(known) : t('Something went wrong ({detail}).', { detail: body.error ?? res.status }))
   }
   return (res.status === 204 ? undefined : await res.json()) as T
 }

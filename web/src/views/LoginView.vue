@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 
 import AuthPage from '../components/AuthPage.vue'
 import { api } from '../lib/api'
+import { t } from '../lib/i18n'
 
 const route = useRoute()
 const name = ref('')
@@ -28,8 +29,8 @@ async function submit() {
 </script>
 
 <template>
-  <AuthPage title="SendMemes" button="登入" :error="error" :disabled="busy || !name || !password" @submit="submit">
-    <input v-model="name" class="field" placeholder="名稱" aria-label="名稱" autocomplete="username" autocapitalize="off" spellcheck="false" autofocus />
-    <input v-model="password" class="field" type="password" placeholder="密碼" aria-label="密碼" autocomplete="current-password" />
+  <AuthPage title="SendMemes" :button="t('Sign in')" :error="error" :disabled="busy || !name || !password" @submit="submit">
+    <input v-model="name" class="field" :placeholder="t('Name')" :aria-label="t('Name')" autocomplete="username" autocapitalize="off" spellcheck="false" autofocus />
+    <input v-model="password" class="field" type="password" :placeholder="t('Password')" :aria-label="t('Password')" autocomplete="current-password" />
   </AuthPage>
 </template>

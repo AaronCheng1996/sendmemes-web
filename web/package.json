@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc -b && vite build"
+    "build": "node scripts/i18n-check.mjs && vue-tsc -b && vite build",
+    "check:i18n": "node scripts/i18n-check.mjs"
   },
   "dependencies": {
     "vue": "^3.5.30",

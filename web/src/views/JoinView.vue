@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 
 import AuthPage from '../components/AuthPage.vue'
 import { api } from '../lib/api'
+import { t } from '../lib/i18n'
 
 // The invitation is in the part of the address that browsers keep to
 // themselves, so it does not end up in anyone's logs.
@@ -46,19 +47,19 @@ async function submit() {
 <template>
   <main v-if="state === 'checking'" class="state"><span class="spinner" /></main>
   <main v-else-if="state === 'invalid'" class="state">
-    <strong>{{ error }}</strong>跟給你連結的人再要一個新的
-    <RouterLink to="/login" class="btn">已經有帳號了，去登入</RouterLink>
+    <strong>{{ error }}</strong>{{ t('Ask whoever sent it for a new one.') }}
+    <RouterLink to="/login" class="btn">{{ t('I have an account. Sign in') }}</RouterLink>
   </main>
   <AuthPage
     v-else
-    :title="state === 'new' ? '歡迎！取個名字吧' : `${name}，設定新密碼`"
-    :button="state === 'new' ? '開始看' : '完成'"
+    :title="state === 'new' ? t('Welcome! Pick a name') : t('{name}, choose a new password', { name })"
+    :button="state === 'new' ? t('Start') : t('Done')"
     :error="error"
     :disabled="busy || !name || [...password].length < 8"
     @submit="submit"
   >
-    <input v-model="name" class="field" :hidden="state === 'reset'" placeholder="名稱" aria-label="名稱" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="24" />
-    <input v-model="password" class="field" type="password" placeholder="密碼，至少 8 個字" aria-label="密碼，至少 8 個字" autocomplete="new-password" />
+    <input v-model="name" class="field" :hidden="state === 'reset'" :placeholder="t('Name')" :aria-label="t('Name')" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="24" />
+    <input v-model="password" class="field" type="password" :placeholder="t('Password, 8 characters or more')" :aria-label="t('Password, 8 characters or more')" autocomplete="new-password" />
   </AuthPage>
 </template>
 

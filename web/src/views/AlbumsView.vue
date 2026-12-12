@@ -7,15 +7,16 @@ import AppIcon from '../components/AppIcon.vue'
 import RoomSwitch from '../components/RoomSwitch.vue'
 import { canSwitchRoom, room } from '../lib/account'
 import { api, type Album, type Sort } from '../lib/api'
+import { msg, t } from '../lib/i18n'
 import { prefs } from '../lib/prefs'
 import { toast, useSentinel } from '../lib/ui'
 
 const PAGE = 40
 const SORTS: { value: Sort; label: string }[] = [
-  { value: 'recent', label: '最近更新' },
-  { value: 'popular', label: '最多喜歡' },
-  { value: 'name', label: '名稱' },
-  { value: 'size', label: '張數' },
+  { value: 'recent', label: msg('Recently updated') },
+  { value: 'popular', label: msg('Most liked') },
+  { value: 'name', label: msg('Name') },
+  { value: 'size', label: msg('Most files') },
 ]
 
 const router = useRouter()
@@ -74,7 +75,7 @@ async function surprise() {
   }
 }
 
-const label = (path: string) => path.split('/').pop() || '其他'
+const label = (path: string) => path.split('/').pop() || t('Other')
 </script>
 
 <template>
@@ -82,27 +83,29 @@ const label = (path: string) => path.split('/').pop() || '其他'
     <header class="topbar">
       <label class="search">
         <AppIcon name="search" :size="20" />
-        <input v-model="q" type="search" placeholder="搜尋相簿" aria-label="搜尋相簿" enterkeyhint="search" />
+        <input v-model="q" type="search" :placeholder="t('Search albums')" :aria-label="t('Search albums')" enterkeyhint="search" />
       </label>
-      <button class="iconbtn" aria-label="隨便開一本" title="隨便開一本" @click="surprise"><AppIcon name="shuffle" /></button>
+      <button class="iconbtn" :aria-label="t('Open one at random')" :title="t('Open one at random')" @click="surprise"><AppIcon name="shuffle" /></button>
     </header>
 
     <div class="chips">
       <RoomSwitch v-if="canSwitchRoom" />
-      <select v-model="prefs.sort.value" class="chip" aria-label="排序">
-        <option v-for="s in SORTS" :key="s.value" :value="s.value">{{ s.label }}</option>
+      <select v-model="prefs.sort.value" class="chip" :aria-label="t('Sort')">
+        <option v-for="s in SORTS" :key="s.value" :value="s.value">{{ t(s.label) }}</option>
       </select>
       <template v-if="folders.length > 1">
-        <button class="chip" :class="{ 'chip--on': !folder }" @click="folder = ''">全部</button>
+        <button class="chip" :class="{ 'chip--on': !folder }" @click="folder = ''">{{ t('All') }}</button>
         <button v-for="f in folders" :key="f.path" class="chip" :class="{ 'chip--on': folder === f.path }" :title="f.path" @click="folder = f.path">{{ label(f.path) }} {{ f.count }}</button>
       </template>
     </div>
 
     <div v-if="error && !albums.length" class="state">
-      <strong>載入失敗</strong>{{ error }}
-      <button class="btn" @click="load(true)"><AppIcon name="refresh" :size="18" />再試一次</button>
+      <strong>{{ t("Couldn't load") }}</strong>{{ error }}
+      <button class="btn" @click="load(true)"><AppIcon name="refresh" :size="18" />{{ t('Try again') }}</button>
     </div>
-    <div v-else-if="total === 0" class="state"><strong>找不到相簿</strong>{{ q ? '換個關鍵字試試' : '同步完成後就會出現在這裡' }}</div>
+    <div v-else-if="total === 0" class="state">
+      <strong>{{ t('No albums found') }}</strong>{{ q ? t('Try another word.') : t('They will show up here once the library has synced.') }}
+    </div>
     <div v-else class="cards">
       <template v-if="total < 0"><div v-for="i in 8" :key="i" class="skeleton cards__ghost" /></template>
       <AlbumCard v-for="a in albums" :key="a.id" :album="a" />
