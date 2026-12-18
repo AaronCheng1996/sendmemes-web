@@ -87,8 +87,10 @@ not.
 - Seeing them takes permission from an admin **and** the account's own switch.
   For anyone else they do not exist: not in lists, counts, search, the feed or
   by address.
-- A change made in the dashboard arrives with the next sync, within
-  `SYNC_INTERVAL`, or at once with Sync on the admin page.
+- A change made in the dashboard arrives within `EVENT_POLL_INTERVAL` (30 s):
+  the site reads the bot's event feed and syncs as soon as something it shows
+  has changed. Against a bot too old to have that feed it waits for the next
+  sync, within `SYNC_INTERVAL`, and Sync on the admin page always works.
 
 ## How it fits together
 

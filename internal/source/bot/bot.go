@@ -33,6 +33,7 @@ type Source struct {
 	base string
 	key  string
 	http *http.Client
+	poll time.Duration // how often Watch reads the event feed; 0 is never
 
 	mu    sync.Mutex
 	links map[string]links // by media id
@@ -52,6 +53,7 @@ func New(baseURL, viewerKey string) *Source {
 	return &Source{
 		base: strings.TrimRight(baseURL, "/"), key: viewerKey,
 		http: &http.Client{Transport: t}, links: map[string]links{},
+		poll: DefaultEventPoll,
 	}
 }
 

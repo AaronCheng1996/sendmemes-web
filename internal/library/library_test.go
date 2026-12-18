@@ -282,3 +282,63 @@ func TestPicksAreTheStartOfTheFeed(t *testing.T) {
 		t.Fatalf("picks %v, feed %v", picks, got)
 	}
 }
+
+// watchingSource is a source that reports changes when told to. Each Load
+// announces itself on loads and then waits for release.
+type watchingSource struct {
+	fakeSource
+	loads, release chan struct{}
+	changed        chan func()
+}
+
+func (w *watchingSource) Load(ctx context.Context, prev *Snapshot) ([]Album, error) {
+	w.loads <- struct{}{}
+	<-w.release
+	return w.fakeSource.Load(ctx, prev)
+}
+
+func (w *watchingSource) Watch(_ context.Context, changed func()) { w.changed <- changed }
+
+func TestAChangeAtTheSourceSyncsAtOnce(t *testing.T) {
+	src := &watchingSource{
+		fakeSource: fakeSource{albums: sample(1, 1).Albums},
+		loads:      make(chan struct{}),
+		release:    make(chan struct{}),
+		changed:    make(chan func(), 1),
+	}
+	s := NewStore(src, filepath.Join(t.TempDir(), "library.json"), nil)
+	go s.Run(t.Context(), time.Hour)
+
+	// loading waits until a sync is under way, holding it there.
+	loading := func(what string) {
+		t.Helper()
+		select {
+		case <-src.loads:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no sync %s", what)
+		}
+	}
+	loading("at start")
+	var changed func()
+	select {
+	case changed = <-src.changed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the store never watched its source")
+	}
+	src.release <- struct{}{}
+
+	changed()
+	loading("after a change")
+	// More changes while that sync runs make one more sync, not one each.
+	changed()
+	changed()
+	changed()
+	src.release <- struct{}{}
+	loading("for changes made during a sync")
+	src.release <- struct{}{}
+	select {
+	case <-src.loads:
+		t.Fatal("changes made during one sync were synced more than once")
+	case <-time.After(50 * time.Millisecond):
+	}
+}

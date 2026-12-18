@@ -46,7 +46,9 @@ func run() error {
 
 	var src library.Source
 	if cfg.Source == "bot" {
-		src = bot.New(cfg.BotURL, cfg.BotKey)
+		b := bot.New(cfg.BotURL, cfg.BotKey)
+		b.SetEventPoll(cfg.EventPoll)
+		src = b
 	} else {
 		src = local.New(cfg.LocalRoot, cfg.DemoLatency)
 	}

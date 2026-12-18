@@ -33,7 +33,10 @@ type Config struct {
 	// cache before anyone asks for them.
 	Warm         bool
 	SyncInterval time.Duration
-	NSFWFolders  []string
+	// EventPoll is how often the bot's event feed is read, so its changes
+	// show up without waiting for SyncInterval; zero turns that off.
+	EventPoll   time.Duration
+	NSFWFolders []string
 	// Push is whether devices may ask to be told of new albums. PushContact
 	// is how push services may reach whoever runs the site.
 	Push        bool
@@ -87,6 +90,7 @@ func Load() (Config, error) {
 		MediaCap:     number("CACHE_MEDIA_MB", "4096") << 20,
 		Warm:         boolean("CACHE_WARM", "true"),
 		SyncInterval: duration("SYNC_INTERVAL", "10m"),
+		EventPoll:    duration("EVENT_POLL_INTERVAL", "30s"),
 		NSFWFolders:  list("NSFW_FOLDERS"),
 		Push:         boolean("PUSH", "true"),
 		PushContact:  get("PUSH_CONTACT", ""),

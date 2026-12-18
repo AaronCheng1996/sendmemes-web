@@ -132,6 +132,15 @@ type Searcher interface {
 	SearchText(ctx context.Context, q string, limit int) (hits []TextHit, more bool, err error)
 }
 
+// Watcher is a Source that can say when the library may have changed, so a
+// change shows up without waiting for the next scheduled sync.
+type Watcher interface {
+	// Watch calls changed whenever the library may have changed, until ctx
+	// ends. It may return early, when the source turns out unable to watch
+	// (a bot too old to have an event feed); scheduled syncs go on regardless.
+	Watch(ctx context.Context, changed func())
+}
+
 // TextHit is a picture whose text matched a search.
 type TextHit struct {
 	MediaID string
@@ -348,8 +357,20 @@ func (s *Store) LastError() string {
 
 // Run syncs now and then every interval until ctx ends. A sync that fails is
 // tried again sooner, so a source that was still starting up (the bot, when
-// both come up together) is not left unread for a whole interval.
+// both come up together) is not left unread for a whole interval. A source
+// that is a Watcher also has a sync run as soon as it reports a change.
 func (s *Store) Run(ctx context.Context, interval time.Duration) {
+	// One pending kick is enough: however many changes arrive during a
+	// sync, a single sync after it picks them all up.
+	kick := make(chan struct{}, 1)
+	if w, ok := s.src.(Watcher); ok {
+		go w.Watch(ctx, func() {
+			select {
+			case kick <- struct{}{}:
+			default:
+			}
+		})
+	}
 	failures := 0
 	for {
 		wait := interval
@@ -360,10 +381,15 @@ func (s *Store) Run(ctx context.Context, interval time.Duration) {
 		} else {
 			failures = 0
 		}
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-time.After(wait):
+		case <-timer.C:
+		case <-kick:
+			timer.Stop()
+			slog.Info("the source reports a change; syncing now")
 		}
 	}
 }
