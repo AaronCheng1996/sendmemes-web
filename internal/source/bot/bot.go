@@ -71,7 +71,10 @@ type albumDTO struct {
 	UpdatedAt  time.Time       `json:"updated_at"`
 	CoverURL   string          `json:"cover_url"`
 	NSFW       *bool           `json:"nsfw"`
-	Media      []struct {
+	// FilesUpdatedAt is absent from a bot too old to keep sidecar files.
+	FilesUpdatedAt *time.Time     `json:"files_updated_at"`
+	Files          []library.File `json:"files"`
+	Media          []struct {
 		ID       int    `json:"id"`
 		Kind     string `json:"kind"`
 		Name     string `json:"name"`
@@ -111,17 +114,21 @@ func (s *Source) Load(ctx context.Context, prev *library.Snapshot) ([]library.Al
 			// to avoid is showing it.
 			NSFW: d.NSFW == nil || *d.NSFW,
 		}
-		if old := prev.Album(a.ID); old != nil && len(old.Media) == d.MediaCount && old.UpdatedAt.Equal(d.UpdatedAt) {
-			a.Media = old.Media
+		if d.FilesUpdatedAt != nil {
+			a.FilesUpdatedAt = *d.FilesUpdatedAt
+		}
+		if old := prev.Album(a.ID); old != nil && len(old.Media) == d.MediaCount && old.UpdatedAt.Equal(d.UpdatedAt) &&
+			old.FilesUpdatedAt.Equal(a.FilesUpdatedAt) {
+			a.Media, a.Files = old.Media, old.Files
 		} else {
-			media, err := s.loadAlbum(ctx, a.ID)
+			detail, err := s.loadAlbum(ctx, a.ID)
 			if errors.Is(err, library.ErrNotFound) {
 				continue // removed while we were listing
 			}
 			if err != nil {
 				return nil, err
 			}
-			a.Media = media
+			a.Media, a.Files = detail.media, detail.files
 		}
 		if a.CoverID == "" && len(a.Media) > 0 {
 			a.CoverID = a.Media[0].ID // the bot found no still, so this is a video
@@ -131,11 +138,18 @@ func (s *Source) Load(ctx context.Context, prev *library.Snapshot) ([]library.Al
 	return out, nil
 }
 
-// loadAlbum lists an album's files, remembering their signed URLs.
-func (s *Source) loadAlbum(ctx context.Context, albumID string) ([]library.Media, error) {
+// albumDetail is what loadAlbum reads of one album.
+type albumDetail struct {
+	media []library.Media
+	files []library.File
+}
+
+// loadAlbum lists an album's media and sidecar files, remembering the
+// media's signed URLs.
+func (s *Source) loadAlbum(ctx context.Context, albumID string) (albumDetail, error) {
 	var d albumDTO
 	if err := s.getJSON(ctx, "/v1/viewer/albums/"+url.PathEscape(albumID), &d); err != nil {
-		return nil, err
+		return albumDetail{}, err
 	}
 	media := make([]library.Media, 0, len(d.Media))
 	s.mu.Lock()
@@ -147,7 +161,27 @@ func (s *Source) loadAlbum(ctx context.Context, albumID string) ([]library.Media
 		})
 		s.links[id] = links{thumb: m.ThumbURL, orig: m.URL, expires: expiry(m.URL)}
 	}
-	return media, nil
+	return albumDetail{media: media, files: d.Files}, nil
+}
+
+// maxFileBytes bounds a sidecar file read from the bot, which keeps none
+// larger than 64 KiB.
+const maxFileBytes = 1 << 20
+
+// ReadFile reads one of an album's sidecar files from the bot.
+func (s *Source) ReadFile(ctx context.Context, albumID, name string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	resp, err := s.do(ctx, http.MethodGet, "/v1/viewer/albums/"+url.PathEscape(albumID)+"/files/"+url.PathEscape(name), "")
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxFileBytes))
+	if err != nil {
+		return nil, fmt.Errorf("bot album file: %w", err)
+	}
+	return body, nil
 }
 
 // Open streams a file through the bot.

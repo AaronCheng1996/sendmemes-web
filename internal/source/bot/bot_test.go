@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -26,6 +27,7 @@ type fakeBot struct {
 	nsfw    string // album 2's, as JSON
 	likes   int
 	search  url.Values // the last search asked for
+	filesAt string     // album 1's files_updated_at; empty for a bot too old to say
 }
 
 func (f *fakeBot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -51,6 +53,9 @@ func (f *fakeBot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if id == 2 {
 			flag = f.nsfw
 		}
+		if id == 1 && f.filesAt != "" {
+			flag += fmt.Sprintf(`"files_updated_at":%q,`, f.filesAt)
+		}
 		return fmt.Sprintf(`"id":%d,"name":"Album %d","path":"Media/Album %d","mode":"Order","media_count":1,"likes":%d,"updated_at":%q,%s"cover_url":"/v1/viewer/media/%d0/thumb?exp=1&sig=x"`,
 			id, id, id, f.likes, updated, flag, id)
 	}
@@ -59,8 +64,12 @@ func (f *fakeBot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		url := func(v string) string {
 			return fmt.Sprintf("/v1/viewer/media/%d0/%s?exp=%d&sig=%s", id, v, time.Now().Add(time.Hour).Unix(), f.sig)
 		}
-		fmt.Fprintf(w, `{%s,"media":[{"id":%d0,"kind":"image","name":"x.jpg","size":10,"thumb_url":%q,"url":%q}]}`,
-			album(id, updated), id, url("thumb"), url("original"))
+		files := "[]"
+		if id == 1 && f.filesAt != "" {
+			files = fmt.Sprintf(`[{"name":"Ch1 - notes.txt","size":5,"updated_at":%q,"has_content":true}]`, f.filesAt)
+		}
+		fmt.Fprintf(w, `{%s,"media":[{"id":%d0,"kind":"image","name":"x.jpg","size":10,"thumb_url":%q,"url":%q}],"files":%s}`,
+			album(id, updated), id, url("thumb"), url("original"), files)
 	}
 	const day = "2026-01-01T00:00:00Z"
 	switch r.Method + " " + r.URL.Path {
@@ -74,6 +83,8 @@ func (f *fakeBot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		detail(1, f.updated)
 	case "GET /v1/viewer/albums/2":
 		detail(2, day)
+	case "GET /v1/viewer/albums/1/files/Ch1 - notes.txt":
+		io.WriteString(w, "notes")
 	case "POST /v1/viewer/albums/1/like":
 		f.likes++
 		w.WriteHeader(http.StatusNoContent)
@@ -95,7 +106,14 @@ func setup(t *testing.T) (*fakeBot, *Source, *library.Store) {
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	src := New(srv.URL+"/", "key")
-	store := library.NewStore(src, filepath.Join(t.TempDir(), "library.json"), nil)
+	// Not t.TempDir: on Windows a virus scanner may still be reading the
+	// library file, rewritten on every sync, when the test ends.
+	dir, err := os.MkdirTemp("", "sendmemes-bot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	store := library.NewStore(src, filepath.Join(dir, "library.json"), nil)
 	if err := store.Sync(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -220,5 +238,41 @@ func TestNSFWFollowsTheBot(t *testing.T) {
 	f.nsfw = `"nsfw":false,`
 	if store.Sync(t.Context()); store.Snapshot().Safe().Album("2") == nil {
 		t.Error("unmarking it does not bring it back")
+	}
+}
+
+// An album's sidecar files come with its detail, are fetched again when the
+// bot dates them anew, and are read by name.
+func TestAlbumFiles(t *testing.T) {
+	f, src, store := setup(t)
+	if a := store.Snapshot().Album("1"); len(a.Files) != 0 {
+		t.Fatalf("files from a bot that has none: %+v", a.Files)
+	}
+
+	f.details = 0
+	f.filesAt = "2026-03-03T00:00:00Z"
+	if err := store.Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	a := store.Snapshot().Album("1")
+	if f.details != 1 || len(a.Files) != 1 || a.Files[0].Name != "Ch1 - notes.txt" || !a.Files[0].HasContent {
+		t.Fatalf("after the files changed: %d fetched, files %+v", f.details, a.Files)
+	}
+
+	// Unchanged, they are kept without asking.
+	f.details = 0
+	if err := store.Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if f.details != 0 || len(store.Snapshot().Album("1").Files) != 1 {
+		t.Fatalf("fetched %d albums with nothing changed", f.details)
+	}
+
+	body, err := src.ReadFile(t.Context(), "1", "Ch1 - notes.txt")
+	if err != nil || string(body) != "notes" {
+		t.Fatalf("ReadFile = %q, %v", body, err)
+	}
+	if _, err := src.ReadFile(t.Context(), "1", "other.txt"); !errors.Is(err, library.ErrNotFound) {
+		t.Fatalf("a file the bot does not have: %v", err)
 	}
 }

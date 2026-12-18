@@ -6,6 +6,7 @@ package local
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"io"
@@ -17,7 +18,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/AaronCheng1996/sendmemes-web/internal/library"
 )
@@ -27,10 +30,20 @@ var kinds = map[string]string{
 	".mp4": library.Video, ".webm": library.Video, ".mov": library.Video, ".m4v": library.Video, ".mkv": library.Video, ".avi": library.Video,
 }
 
+// manifestName is the one sidecar file a folder source keeps: as with the
+// bot's default, it sets its album's display and attributes.
+const manifestName = "album.json"
+
+// maxManifestBytes is the largest album.json read, as on the bot.
+const maxManifestBytes = 64 << 10
+
 // Source is a folder on this machine.
 type Source struct {
 	root    string
 	latency time.Duration
+
+	mu   sync.Mutex
+	dirs map[string]string // album id -> folder, as of the last Load
 }
 
 // New creates a source over root. latency delays every file that is opened,
@@ -43,13 +56,15 @@ func (s *Source) Name() string { return "local" }
 
 func (s *Source) Load(_ context.Context, _ *library.Snapshot) ([]library.Album, error) {
 	albums := map[string]*library.Album{}
+	manifests := map[string]fs.FileInfo{} // folder -> its album.json
 	err := filepath.WalkDir(s.root, func(full string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
 		kind := kinds[strings.ToLower(filepath.Ext(full))]
 		rel, rerr := filepath.Rel(s.root, full)
-		if rerr != nil || kind == "" {
+		manifest := strings.EqualFold(d.Name(), manifestName)
+		if rerr != nil || (kind == "" && !manifest) {
 			return rerr
 		}
 		rel = filepath.ToSlash(rel)
@@ -60,6 +75,10 @@ func (s *Source) Load(_ context.Context, _ *library.Snapshot) ([]library.Album, 
 		info, err := d.Info()
 		if err != nil {
 			return err
+		}
+		if manifest {
+			manifests[dir] = info
+			return nil
 		}
 		a := albums[dir]
 		if a == nil {
@@ -79,8 +98,13 @@ func (s *Source) Load(_ context.Context, _ *library.Snapshot) ([]library.Album, 
 		return nil, fmt.Errorf("read %s: %w", s.root, err)
 	}
 
+	dirs := make(map[string]string, len(albums))
 	out := make([]library.Album, 0, len(albums))
-	for _, a := range albums {
+	for dir, a := range albums {
+		dirs[a.ID] = dir
+		if info, ok := manifests[dir]; ok {
+			s.applyManifest(a, dir, info)
+		}
 		slices.SortFunc(a.Media, func(x, y library.Media) int {
 			if library.NaturalLess(x.Name, y.Name) {
 				return -1
@@ -91,7 +115,93 @@ func (s *Source) Load(_ context.Context, _ *library.Snapshot) ([]library.Album, 
 		out = append(out, *a)
 	}
 	slices.SortFunc(out, func(a, b library.Album) int { return strings.Compare(a.Path, b.Path) })
+	s.mu.Lock()
+	s.dirs = dirs
+	s.mu.Unlock()
 	return out, nil
+}
+
+// applyManifest lists a folder's album.json with its album and applies it:
+// "display" sets how the album is shown, "attributes" are its attributes.
+// One that cannot be applied is listed with the reason.
+func (s *Source) applyManifest(a *library.Album, dir string, info fs.FileInfo) {
+	f := library.File{Name: manifestName, Size: info.Size(), UpdatedAt: info.ModTime()}
+	a.FilesUpdatedAt = info.ModTime()
+	defer func() { a.Files = []library.File{f} }()
+
+	raw, err := s.readManifest(dir, info)
+	if err != nil {
+		f.Error = err.Error()
+		return
+	}
+	f.HasContent = true
+
+	var doc struct {
+		Display    *string         `json:"display"`
+		Attributes json.RawMessage `json:"attributes"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		f.Error = "invalid album.json: " + err.Error()
+		return
+	}
+	if attrs := bytes.TrimSpace(doc.Attributes); len(attrs) > 0 && string(attrs) != "null" {
+		if attrs[0] != '{' {
+			f.Error = "invalid album.json: attributes must be a JSON object"
+			return
+		}
+		a.Attributes = attrs
+	}
+	if doc.Display != nil {
+		a.Display = strings.ToLower(strings.TrimSpace(*doc.Display))
+		if a.Display == "auto" {
+			a.Display = ""
+		}
+	}
+}
+
+// readManifest reads a folder's album.json, if it is small text.
+func (s *Source) readManifest(dir string, info fs.FileInfo) ([]byte, error) {
+	if info.Size() > maxManifestBytes {
+		return nil, fmt.Errorf("larger than 64 KiB, so its content is not kept")
+	}
+	raw, err := os.ReadFile(filepath.Join(s.root, filepath.FromSlash(dir), info.Name()))
+	if err != nil {
+		return nil, fmt.Errorf("read failed: %w", err)
+	}
+	raw = bytes.TrimPrefix(raw, []byte("\uFEFF"))
+	if !utf8.Valid(raw) {
+		return nil, fmt.Errorf("not UTF-8 text, so its content is not kept")
+	}
+	return raw, nil
+}
+
+// ReadFile reads an album's album.json, the one sidecar file a folder has.
+func (s *Source) ReadFile(_ context.Context, albumID, name string) ([]byte, error) {
+	s.mu.Lock()
+	dir, ok := s.dirs[albumID]
+	s.mu.Unlock()
+	if !ok || name != manifestName {
+		return nil, library.ErrNotFound
+	}
+	dirPath := filepath.Join(s.root, filepath.FromSlash(dir))
+	entries, err := os.ReadDir(dirPath)
+	if err != nil {
+		return nil, library.ErrNotFound
+	}
+	for _, e := range entries {
+		if !e.IsDir() && strings.EqualFold(e.Name(), manifestName) {
+			info, ierr := e.Info()
+			if ierr != nil {
+				return nil, library.ErrNotFound
+			}
+			raw, rerr := s.readManifest(dir, info)
+			if rerr != nil {
+				return nil, library.ErrNotFound
+			}
+			return raw, nil
+		}
+	}
+	return nil, library.ErrNotFound
 }
 
 // cover is the file named cover.* or _cover.*, else the first still, else

@@ -79,6 +79,7 @@ func (s *Server) Handler() http.Handler {
 	user("GET /api/albums", s.albums)
 	user("GET /api/albums/random", s.randomAlbum)
 	user("GET /api/albums/{id}", s.album)
+	user("GET /api/albums/{id}/files/{name}", s.albumFile)
 	user("GET /api/search", s.search)
 	user("GET /api/progress", s.resume)
 	user("PUT /api/progress/{album}", s.setProgress)
@@ -314,11 +315,57 @@ func (s *Server) album(w http.ResponseWriter, r *http.Request, u account.User) {
 			left = &p
 		}
 	}
+	files := a.Files
+	if files == nil {
+		files = []library.File{}
+	}
 	reply(w, struct {
 		albumJSON
-		Media    []mediaJSON   `json:"media"`
-		Progress *progressJSON `json:"progress"`
-	}{toAlbum(snap, a), list, left})
+		Media    []mediaJSON    `json:"media"`
+		Files    []library.File `json:"files"`
+		Progress *progressJSON  `json:"progress"`
+	}{toAlbum(snap, a), list, files, left})
+}
+
+// albumFile sends the text of one of an album's sidecar files, for plugins.
+// What it holds is up to the library, so it goes out as JSON or plain text
+// only, never sniffed, and in a sandbox should a browser open it.
+func (s *Server) albumFile(w http.ResponseWriter, r *http.Request, u account.User) {
+	_, a := s.findAlbum(u, r.PathValue("id"))
+	name := r.PathValue("name")
+	reader, ok := s.Source.(library.FileReader)
+	if a == nil || !ok {
+		fail(w, http.StatusNotFound, "not found")
+		return
+	}
+	if f := a.File(name); f == nil || !f.HasContent {
+		fail(w, http.StatusNotFound, "no such file")
+		return
+	}
+	body, err := reader.ReadFile(r.Context(), a.ID, name)
+	if errors.Is(err, library.ErrNotFound) {
+		fail(w, http.StatusNotFound, "no such file")
+		return
+	}
+	if err != nil {
+		slog.Warn("cannot read album file", "album", a.ID, "file", name, "err", err)
+		fail(w, http.StatusBadGateway, "the library could not be read")
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", sidecarType(name))
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "sandbox")
+	h.Set("Cache-Control", "private, no-cache")
+	w.Write(body)
+}
+
+// sidecarType is what a sidecar file is sent as.
+func sidecarType(name string) string {
+	if strings.HasSuffix(strings.ToLower(name), ".json") {
+		return "application/json; charset=utf-8"
+	}
+	return "text/plain; charset=utf-8"
 }
 
 // --- where each album was left ------------------------------------------------

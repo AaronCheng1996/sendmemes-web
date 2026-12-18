@@ -60,6 +60,34 @@ type Album struct {
 	CoverID    string          `json:"cover_id"`
 	NSFW       bool            `json:"nsfw"`
 	Media      []Media         `json:"media"`
+	// Files are the album's sidecar files: what its folder holds besides
+	// pictures and videos (an album.json, say), for plugins to read.
+	Files []File `json:"files,omitempty"`
+	// FilesUpdatedAt is when the source last changed Files; a source compares
+	// it to tell whether to fetch them again.
+	FilesUpdatedAt time.Time `json:"files_updated_at,omitzero"`
+}
+
+// File is one of an album's sidecar files.
+type File struct {
+	Name      string    `json:"name"`
+	Size      int64     `json:"size"`
+	UpdatedAt time.Time `json:"updated_at"`
+	// HasContent says whether the source keeps the file's text, so that
+	// FileReader can read it.
+	HasContent bool `json:"has_content"`
+	// Error says why it does not, or why the source could not apply it.
+	Error string `json:"error,omitempty"`
+}
+
+// File returns the album's sidecar file of that name, or nil.
+func (a *Album) File(name string) *File {
+	for i := range a.Files {
+		if a.Files[i].Name == name {
+			return &a.Files[i]
+		}
+	}
+	return nil
 }
 
 // ShownAs is how to show the album: its own display, or, from a source too
@@ -130,6 +158,13 @@ type Searcher interface {
 	// SearchText lists up to limit pictures whose text contains q, the newest
 	// first, and says whether there were more.
 	SearchText(ctx context.Context, q string, limit int) (hits []TextHit, more bool, err error)
+}
+
+// FileReader is a Source that can read an album's sidecar files.
+type FileReader interface {
+	// ReadFile returns the text of the album's sidecar file of that name.
+	// ErrNotFound when there is none, or its text is not kept.
+	ReadFile(ctx context.Context, albumID, name string) ([]byte, error)
 }
 
 // Watcher is a Source that can say when the library may have changed, so a

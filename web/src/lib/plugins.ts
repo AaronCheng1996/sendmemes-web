@@ -4,7 +4,7 @@
 // carries on with what it has built in. docs/plugins.md describes the API.
 import { ref } from 'vue'
 
-import { api, mediaUrl, type Album, type AlbumDetail, type Media, type Progress, type Variant } from './api'
+import { api, mediaUrl, type Album, type AlbumDetail, type AlbumFile, type Media, type Progress, type Variant } from './api'
 import { lang } from './i18n'
 import { toast } from './ui'
 
@@ -20,6 +20,14 @@ export interface AlbumContext {
   open(index: number): void
   /** Notes that the account has got to this file, for "Continue from". */
   progress(m: Media): void
+  /** The album's sidecar files: what its folder holds besides pictures and
+   *  videos, such as an album.json. Empty when it has none. */
+  files: AlbumFile[]
+  /** Reads one of files by name, as text. Rejects when the album has no such
+   *  file, or its text is not kept. */
+  readFile(name: string): Promise<string>
+  /** Reads one of files by name and parses it as JSON. */
+  readJSON<T = unknown>(name: string): Promise<T>
   /** The page's language: 'en' or 'zh'. */
   lang: string
 }

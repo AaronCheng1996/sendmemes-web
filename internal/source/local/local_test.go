@@ -66,3 +66,44 @@ func TestCannotSearchText(t *testing.T) {
 		t.Error("the local source claims to search text")
 	}
 }
+
+// A folder's album.json is listed with its album and sets its display and
+// attributes; one that cannot be applied is listed with the reason.
+func TestLoadAppliesAlbumJSON(t *testing.T) {
+	root := t.TempDir()
+	for name, body := range map[string]string{
+		"Comic/1.jpg": "x", "Comic/Album.JSON": "\uFEFF" + `{"display":"Reader","attributes":{"spread":{"rtl":true}},"pages":2}`,
+		"Broken/1.jpg": "x", "Broken/album.json": `{"attributes":[1]}`,
+		"Lonely/album.json": `{}`, // no media, so no album
+	} {
+		file := filepath.Join(root, filepath.FromSlash(name))
+		os.MkdirAll(filepath.Dir(file), 0o755)
+		os.WriteFile(file, []byte(body), 0o644)
+	}
+	src := New(root, 0)
+	albums, err := src.Load(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(albums) != 2 {
+		t.Fatalf("%+v", albums)
+	}
+	broken, comic := albums[0], albums[1]
+	if comic.Display != "reader" || string(comic.Attributes) != `{"spread":{"rtl":true}}` || len(comic.Files) != 1 || !comic.Files[0].HasContent {
+		t.Errorf("comic: %+v", comic)
+	}
+	if comic.FilesUpdatedAt.IsZero() {
+		t.Error("the files are not dated")
+	}
+	if len(broken.Files) != 1 || broken.Files[0].Error == "" || broken.Attributes != nil {
+		t.Errorf("broken: %+v", broken)
+	}
+
+	raw, err := src.ReadFile(t.Context(), comic.ID, "album.json")
+	if err != nil || string(raw[:1]) != "{" {
+		t.Errorf("ReadFile = %q, %v", raw, err)
+	}
+	if _, err := src.ReadFile(t.Context(), comic.ID, "notes.txt"); !errors.Is(err, library.ErrNotFound) {
+		t.Errorf("another name: %v", err)
+	}
+}

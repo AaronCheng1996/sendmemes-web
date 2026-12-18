@@ -132,6 +132,9 @@ interface AlbumContext {
   mediaUrl(m: Media, variant: 'thumb' | 'view' | 'orig'): string
   open(index: number): void       // the site's own viewer, at album.media[index]
   progress(m: Media): void        // "got this far", for Continue from…
+  files: AlbumFile[]              // the album's sidecar files; see below
+  readFile(name: string): Promise<string>   // one of files, as text
+  readJSON(name: string): Promise<unknown>  // one of files, parsed
   lang: 'en' | 'zh'
 }
 ```
@@ -160,6 +163,15 @@ interface Album {
 
 interface AlbumDetail extends Album {
   media: Media[]
+  files?: AlbumFile[]             // absent from a site older than them
+}
+
+interface AlbumFile {
+  name: string                    // e.g. "album.json"
+  size: number
+  updated_at: string
+  has_content: boolean            // false: too large, or not text; readFile rejects
+  error?: string                  // why not, or why the bot could not apply it
 }
 
 interface Media {
@@ -242,6 +254,50 @@ An album that names a renderer the site does not have falls back to step 3.
 A renderer whose `mount` throws does too, and the person sees a short notice.
 On an album a renderer shows, the ✦ button in the top bar switches between
 the renderer and the ordinary view.
+
+## Sidecar files
+
+An album's folder can hold more than pictures and videos: a page list, notes,
+a translation. The bot keeps the files its `sidecar_files` option names
+(Settings → Folders and sidecar files; `album.json` alone by default) with
+their album, and the site hands them to plugins as `ctx.files`. Their text is
+kept when it is UTF-8 and at most 64 KiB; read it with `readFile` or
+`readJSON`. A plugin that needs more than attributes can hold should put it in
+a file like this rather than in attributes, which travel with every album
+card.
+
+`album.json` is also applied to its album by the bot (and by the site's own
+folder source): its `display` sets the album's display, and its `attributes`
+are merged into the album's. Anything else in it is left for plugins:
+
+```json
+{
+  "display": "spread",
+  "attributes": { "spread": { "direction": "rtl" } },
+  "spreads": [[1, 2], [3], [4, 5]]
+}
+```
+
+`mount` itself must not be `async`: what it returns is its cleanup, and a
+promise is not one. Start the read inside it, and have the cleanup stop a late
+answer from landing on an album that has gone:
+
+```js
+api.registerAlbumRenderer({
+  id: 'spread',
+  mount(el, ctx) {
+    let gone = false
+    const kept = ctx.files.some((f) => f.name === 'album.json' && f.has_content)
+    const manifest = kept ? ctx.readJSON('album.json') : Promise.resolve({})
+    manifest.then((m) => {
+      if (!gone) layOut(el, ctx, m.spreads) // your own function
+    })
+    return () => {
+      gone = true
+    }
+  },
+})
+```
 
 ## Slots
 

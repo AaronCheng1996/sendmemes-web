@@ -56,6 +56,9 @@ async function load() {
         if (a.media[i]) viewer.open(i)
       },
       progress: record,
+      files: a.files ?? [],
+      readFile: (name) => api.albumFile(a.id, name),
+      readJSON: async (name) => JSON.parse(await api.albumFile(a.id, name)),
       lang: lang.value,
     }
   } catch (err) {

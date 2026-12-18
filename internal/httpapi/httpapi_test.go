@@ -100,6 +100,8 @@ func site(t *testing.T) *testSite {
 		"Crawler/Cats/small.jpg": picture(200, 100), "Crawler/Cats/large.jpg": largePicture(), "Crawler/Cats/strip.jpg": picture(400, 4000),
 		"Crawler/Cats/broken.jpg": []byte("not a picture"), "Crawler/Cats/clip.mp4": bytes.Repeat([]byte("0123456789"), 1000),
 		"Crawler/Cats/huge.mp4": make([]byte, 11<<20), "Hush/Night/secret.jpg": picture(50, 50), "Hush/Night/secret2.jpg": picture(50, 50),
+		"Crawler/Cats/album.json": []byte(`{"display":"spread","attributes":{"spread":{"rtl":true}}}`),
+		"Hush/Night/album.json":   []byte(`{}`),
 	} {
 		file := filepath.Join(root, filepath.FromSlash(name))
 		os.MkdirAll(filepath.Dir(file), 0o755)
@@ -251,5 +253,70 @@ func TestAppRoutes(t *testing.T) {
 	}
 	if w := do(h, "GET", "/", "", "If-None-Match", w.Header().Get("ETag")); w.Code != 304 {
 		t.Errorf("revalidating the app: %d", w.Code)
+	}
+}
+
+// albumID finds an album's id by name, as h lists it.
+func albumID(t *testing.T, h http.Handler, room, name string) string {
+	t.Helper()
+	var page struct{ Items []albumJSON }
+	if err := json.Unmarshal(do(h, "GET", "/api/albums?room="+room, "").Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range page.Items {
+		if a.Name == name {
+			return a.ID
+		}
+	}
+	t.Fatalf("no album %q", name)
+	return ""
+}
+
+// An album lists its sidecar files, and each is served as text that no
+// browser sniffs or runs, to those who may see the album only.
+func TestAlbumFiles(t *testing.T) {
+	s := site(t)
+	friend := s.as("friend")
+	cats := albumID(t, friend, "", "Cats")
+
+	var detail struct {
+		Display    string
+		Attributes map[string]any
+		Files      []struct {
+			Name       string
+			HasContent bool `json:"has_content"`
+		}
+	}
+	if err := json.Unmarshal(do(friend, "GET", "/api/albums/"+cats, "").Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.Display != "spread" || detail.Attributes["spread"] == nil {
+		t.Errorf("album.json was not applied: %+v", detail)
+	}
+	if len(detail.Files) != 1 || detail.Files[0].Name != "album.json" || !detail.Files[0].HasContent {
+		t.Errorf("files = %+v", detail.Files)
+	}
+
+	w := do(friend, "GET", "/api/albums/"+cats+"/files/album.json", "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"rtl":true`) {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	for header, want := range map[string]string{
+		"Content-Type": "application/json; charset=utf-8", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox",
+	} {
+		if got := w.Header().Get(header); got != want {
+			t.Errorf("%s = %q, want %q", header, got, want)
+		}
+	}
+
+	if w := do(friend, "GET", "/api/albums/"+cats+"/files/notes.txt", ""); w.Code != http.StatusNotFound {
+		t.Errorf("a file the album does not have: %d", w.Code)
+	}
+	night := albumID(t, s.as("bold"), "nsfw", "Night")
+	if w := do(friend, "GET", "/api/albums/"+night+"/files/album.json", ""); w.Code != http.StatusNotFound {
+		t.Errorf("an NSFW album's file to one who may not see it: %d", w.Code)
+	}
+	if w := do(s.as("bold"), "GET", "/api/albums/"+night+"/files/album.json", ""); w.Code != http.StatusOK || w.Body.String() != "{}" {
+		t.Errorf("an NSFW album's file to one who may: %d %s", w.Code, w.Body)
 	}
 }

@@ -29,8 +29,22 @@ export interface Album {
   cover: Media | null
 }
 
+/** A file an album's folder holds besides pictures and videos, such as an
+ *  album.json, kept for plugins to read. */
+export interface AlbumFile {
+  name: string
+  size: number
+  updated_at: string
+  /** Whether its text is kept, and so can be read. */
+  has_content: boolean
+  /** Why it is not, or why the library could not apply it. */
+  error?: string
+}
+
 export interface AlbumDetail extends Album {
   media: Media[]
+  /** The album's sidecar files. Absent from a server older than them. */
+  files?: AlbumFile[]
   /** Where this account left the album, or null. */
   progress: Progress | null
 }
@@ -210,6 +224,8 @@ const MESSAGES: Record<string, string> = {
   'sign in first': msg('Please sign in first.'),
   'album not found': msg('That album does not exist.'),
   'not found': msg('That does not exist (any more).'),
+  'no such file': msg('The album has no such file, or its text is not kept.'),
+  'the library could not be read': msg('The library could not be read.'),
   'text search is not available': msg('Searching the text in pictures is not available here.'),
   'search failed': msg('The search failed.'),
   'the library is empty': msg('There are no albums here yet.'),
@@ -226,7 +242,8 @@ const MESSAGES: Record<string, string> = {
   'the push service refused the notification': msg("The browser's push service did not take the notification."),
 }
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
+/** Fetches path, turning a failure into an Error in the app's language. */
+async function request(path: string, init?: RequestInit): Promise<Response> {
   let res: Response
   try {
     res = await fetch(path, init)
@@ -241,6 +258,11 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     // server's own words after it for whoever has to look into it.
     throw new Error(known ? t(known) : t('Something went wrong ({detail}).', { detail: body.error ?? res.status }))
   }
+  return res
+}
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await request(path, init)
   return (res.status === 204 ? undefined : await res.json()) as T
 }
 
@@ -273,6 +295,9 @@ export const api = {
   albums: (q: { room: Room; q: string; folder: string; sort: Sort; offset: number; limit: number }) =>
     call<AlbumPage>(`/api/albums?${query(q)}`),
   album: (id: string) => call<AlbumDetail>(`/api/albums/${id}`),
+  /** The text of one of an album's sidecar files. */
+  albumFile: async (id: string, name: string) =>
+    (await request(`/api/albums/${encodeURIComponent(id)}/files/${encodeURIComponent(name)}`)).text(),
   randomAlbum: (room: Room) => call<{ id: string }>(`/api/albums/random?${query({ room })}`),
   /** Pictures by the text in them. The server does the matching, so q goes as typed. */
   searchText: (room: Room, q: string, signal?: AbortSignal) => call<TextPage>(`/api/search?${query({ room, q })}`, { signal }),

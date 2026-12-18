@@ -36,6 +36,8 @@ const zh: Record<string, string> = {
   'Please sign in first.': '請先登入',
   'That album does not exist.': '找不到這本相簿',
   'That does not exist (any more).': '找不到，可能已經刪除了',
+  'The album has no such file, or its text is not kept.': '相簿沒有這個檔案，或沒有保存它的內容',
+  'The library could not be read.': '讀不到圖庫',
   'Searching the text in pictures is not available here.': '這裡沒辦法搜尋圖中文字',
   'The search failed.': '搜尋失敗',
   'There are no albums here yet.': '這裡還沒有相簿',
