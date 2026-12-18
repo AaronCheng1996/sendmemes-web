@@ -92,6 +92,15 @@ not.
   has changed. Against a bot too old to have that feed it waits for the next
   sync, within `SYNC_INTERVAL`, and Sync on the admin page always works.
 
+## Plugins
+
+A plugin can show some albums in a way of its own, such as a format only you
+use, without that code living here. Plugins are folders of JavaScript in
+`PLUGINS_DIR` (by default `plugins` in `DATA_DIR`). An album uses one when it
+names the plugin's renderer as its display in the bot's dashboard, or when the
+renderer claims the album by its attributes. See [docs/plugins.md](docs/plugins.md)
+and the example in `examples/plugins/spread`.
+
 ## How it fits together
 
 ```
@@ -113,4 +122,5 @@ phone ── sendmemes-web ─────────── sendmemes-discord-b
 | `internal/source` | Where the library comes from: `local` folder or `bot` |
 | `internal/media` | Thumbnails and screen-sized previews |
 | `internal/httpapi` | The API, who may see what, and static files |
+| `internal/plugins` | Finding and checking the installed plugins |
 | `web/src` | The app |

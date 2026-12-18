@@ -139,6 +139,16 @@ export interface Invite {
   token?: string
 }
 
+/** A folder found in the plugins folder; error says why it is not loaded. */
+export interface PluginStatus {
+  id: string
+  name: string
+  version: string
+  description?: string
+  folder: string
+  error?: string
+}
+
 export interface Status {
   source: string
   albums: number
@@ -149,6 +159,8 @@ export interface Status {
   cache: CacheStats[]
   warm: WarmStatus
   push: PushStatus
+  /** Absent from a server older than plugins. */
+  plugins?: { dir: string; items: PluginStatus[] }
 }
 
 /** Notifications of new albums. */
@@ -267,6 +279,8 @@ export const api = {
   progress: (room: Room) => call<{ items: Resume[] }>(`/api/progress?${query({ room })}`),
   setProgress: (album: string, media: string) => send('PUT', progressPath(album), { media }),
   clearProgress: (album: string) => send('DELETE', progressPath(album)),
+  /** The plugins to load, with where their files are. */
+  plugins: () => call<{ items: { id: string; name: string; version: string; entry: string; styles: string[] }[]; api: number }>('/api/plugins'),
 
   /** The key to subscribe with; empty when the server has notifications off. */
   pushKey: () => call<{ key: string }>('/api/push'),

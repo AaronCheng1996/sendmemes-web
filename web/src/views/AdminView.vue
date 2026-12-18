@@ -251,6 +251,20 @@ async function sync() {
       <p v-else-if="status.push.error" class="warn">{{ t('Notifications are off: {error}', { error: status.push.error }) }}</p>
       <p v-else>{{ t('Notifications are turned off on this server.') }}</p>
     </section>
+
+    <section v-if="status?.plugins" class="group">
+      <h2>{{ t('Plugins') }}</h2>
+      <div v-for="p in status.plugins.items" :key="p.folder" class="pool">
+        <div class="row">
+          <span>{{ p.name || p.folder }} <small v-if="p.version">{{ p.version }}</small></span>
+          <small>{{ p.id || p.folder }}</small>
+        </div>
+        <small v-if="p.description">{{ p.description }}</small>
+        <p v-if="p.error" class="warn">{{ t('Not loaded: {error}', { error: p.error }) }}</p>
+      </div>
+      <p v-if="!status.plugins.items.length">{{ t('None installed. A plugin is a folder with a plugin.json in {dir}.', { dir: status.plugins.dir }) }}</p>
+      <small v-else>{{ t('Installed in {dir}; changes there show up within seconds, on the next page load.', { dir: status.plugins.dir }) }}</small>
+    </section>
   </main>
 </template>
 

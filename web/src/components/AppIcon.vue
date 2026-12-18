@@ -24,6 +24,7 @@ const PATHS = {
   people: 'M9 5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zM2.5 20c.5-4 3-6 6.5-6s6 2 6.5 6M16 5.5a3 3 0 0 1 0 6M18 14.5c2 .8 3.2 2.5 3.5 5.5',
   copy: 'M9 9h11v11H9zM15 9V4H4v11h5',
   refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6',
+  sparkle: 'M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z',
 } as const
 
 export type IconName = keyof typeof PATHS

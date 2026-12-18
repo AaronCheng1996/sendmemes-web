@@ -1,0 +1,9 @@
+{
+  "id": "spread",
+  "name": "Two-page spread",
+  "version": "1.0.0",
+  "description": "Shows a comic two pages at a time, as a printed book opens.",
+  "entry": "index.js",
+  "styles": ["spread.css"],
+  "api": 1
+}

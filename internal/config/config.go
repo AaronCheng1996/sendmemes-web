@@ -26,9 +26,11 @@ type Config struct {
 	BotURL      string
 	BotKey      string
 
-	DataDir  string
-	ThumbCap int64 // bytes
-	MediaCap int64 // bytes
+	DataDir string
+	// PluginsDir holds the web app's plugins, a folder each.
+	PluginsDir string
+	ThumbCap   int64 // bytes
+	MediaCap   int64 // bytes
 	// Warm is whether to fetch the day's picks and album covers into the
 	// cache before anyone asks for them.
 	Warm         bool
@@ -96,6 +98,7 @@ func Load() (Config, error) {
 		PushContact:  get("PUSH_CONTACT", ""),
 		DailyCount:   int(number("DAILY_COUNT", "30")),
 	}
+	c.PluginsDir = get("PLUGINS_DIR", filepath.Join(c.DataDir, "plugins"))
 	if c.SyncInterval < time.Second {
 		errs = append(errs, errors.New("SYNC_INTERVAL must be at least 1s"))
 	}

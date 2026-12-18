@@ -5,8 +5,10 @@ import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import MediaGrid from '../components/MediaGrid.vue'
 import MediaViewer from '../components/MediaViewer.vue'
+import PluginMount from '../components/PluginMount.vue'
 import { api, mediaUrl, type AlbumDetail, type Media, type Progress } from '../lib/api'
-import { ago, t } from '../lib/i18n'
+import { ago, lang, t } from '../lib/i18n'
+import { pluginsReady, rendererFor, slotsFor, type AlbumContext } from '../lib/plugins'
 import { forgetProgress, markProgress, progressSent } from '../lib/progress'
 import { dwellTimer } from '../lib/seen'
 import { toast, useViewer } from '../lib/ui'
@@ -25,6 +27,12 @@ const kind = ref<'' | 'image' | 'video'>('')
 const progress = ref<Progress | null>(null)
 /** The viewer opens as a slideshow. */
 const playOnOpen = ref(false)
+/** A plugin's renderer for this album, if one names or claims it. */
+const renderer = shallowRef<ReturnType<typeof rendererFor>>(null)
+/** The renderer is showing the album, rather than the grid or the strip. */
+const usePlugin = ref(false)
+/** What a plugin is handed, made once per album. */
+const pluginCtx = shallowRef<AlbumContext | null>(null)
 
 const items = computed(() => album.value?.media.filter((m) => !kind.value || m.kind === kind.value) ?? [])
 const videos = computed(() => album.value?.media.filter((m) => m.kind === 'video').length ?? 0)
@@ -33,15 +41,39 @@ async function load() {
   error.value = ''
   try {
     await progressSent() // coming straight back should find it where it was just left
-    const a = await api.album(String(route.params.id))
+    const [a] = await Promise.all([api.album(String(route.params.id)), pluginsReady()])
     album.value = a
     progress.value = a.progress
     reader.value = shownAs(a) === 'reader'
+    renderer.value = rendererFor(a)
+    usePlugin.value = renderer.value !== null
+    pluginCtx.value = {
+      album: a,
+      resume: a.progress,
+      mediaUrl,
+      open: (i) => {
+        kind.value = '' // its index is in the whole album
+        if (a.media[i]) viewer.open(i)
+      },
+      progress: record,
+      lang: lang.value,
+    }
   } catch (err) {
     error.value = (err as Error).message
   }
 }
 void load()
+
+// A plugin shows every file, so the viewer it opens must count them all.
+watch(usePlugin, (on) => on && (kind.value = ''))
+
+function pluginFailed() {
+  usePlugin.value = false
+  toast(t("This album's plugin failed, so it is shown as usual."))
+}
+
+const heads = computed(() => (album.value ? slotsFor('album-head', album.value) : []))
+const foots = computed(() => (album.value ? slotsFor('album-foot', album.value) : []))
 
 function back() {
   if (window.history.state?.back) router.back()
@@ -82,7 +114,7 @@ function place(media: string): number {
 /** Opens the viewer at i, or in the strip scrolls there. */
 async function show(i: number, play = false) {
   if (!items.value[i]) return
-  if (reader.value && !play) {
+  if (reader.value && !usePlugin.value && !play) {
     await nextTick() // the strip may still show a filter that place() has just dropped
     return scrollToItem(i)
   }
@@ -105,7 +137,7 @@ function startOver() {
 
 /** A slideshow from where the strip is, else from where it was left, else from the start. */
 function play() {
-  if (reader.value && moved && top.value >= 0) void show(top.value, true)
+  if (reader.value && !usePlugin.value && moved && top.value >= 0) void show(top.value, true)
   else void show(resumeAt.value ? place(resumeAt.value.media) : 0, true)
 }
 
@@ -228,7 +260,18 @@ onBeforeUnmount(() => {
       <span class="gap" />
       <button v-if="items.length" class="iconbtn" :aria-label="t('Slideshow')" :title="t('Slideshow')" @click="play"><AppIcon name="play" /></button>
       <button class="iconbtn" :aria-label="t('Another album at random')" :title="t('Another album at random')" @click="surprise"><AppIcon name="shuffle" /></button>
-      <button v-if="album" class="iconbtn" :aria-label="reader ? t('Grid') : t('Read in a strip')" :title="reader ? t('Grid') : t('Read in a strip')" @click="reader = !reader">
+      <button
+        v-if="album && renderer"
+        class="iconbtn"
+        :class="{ 'iconbtn--on': usePlugin }"
+        :aria-pressed="usePlugin"
+        :aria-label="renderer.label || t('Plugin view')"
+        :title="renderer.label || t('Plugin view')"
+        @click="usePlugin = !usePlugin"
+      >
+        <AppIcon name="sparkle" />
+      </button>
+      <button v-if="album && !usePlugin" class="iconbtn" :aria-label="reader ? t('Grid') : t('Read in a strip')" :title="reader ? t('Grid') : t('Read in a strip')" @click="reader = !reader">
         <AppIcon :name="reader ? 'grid' : 'reader'" />
       </button>
     </header>
@@ -255,13 +298,24 @@ onBeforeUnmount(() => {
           <button class="resume__over" @click="startOver"><AppIcon name="refresh" :size="16" />{{ t('Start over') }}</button>
         </div>
       </div>
-      <div v-if="videos && videos < album.count" class="chips">
+      <template v-if="pluginCtx">
+        <PluginMount v-for="(s, i) in heads" :key="`${album.id}-head-${i}`" :mount="s.mount" :ctx="pluginCtx" :plugin="s.plugin" />
+      </template>
+      <div v-if="!usePlugin && videos && videos < album.count" class="chips">
         <button v-for="k in ['', 'image', 'video'] as const" :key="k" class="chip" :class="{ 'chip--on': kind === k }" @click="kind = k">
           {{ k === '' ? t('All') : k === 'image' ? t('Pictures {n}', { n: album.count - videos }) : t('Videos {n}', { n: videos }) }}
         </button>
       </div>
 
-      <template v-if="reader">
+      <PluginMount
+        v-if="usePlugin && renderer && pluginCtx"
+        :key="`${album.id}-${renderer.id}`"
+        :mount="renderer.mount"
+        :ctx="pluginCtx"
+        :plugin="renderer.plugin"
+        @failed="pluginFailed"
+      />
+      <template v-else-if="reader">
         <div ref="strip" class="reader">
           <template v-for="(m, i) in items" :key="m.id">
             <video v-if="m.kind === 'video'" :data-i="i" :src="mediaUrl(m, 'orig')" :poster="mediaUrl(m, 'thumb')" controls playsinline preload="none" />
@@ -281,6 +335,9 @@ onBeforeUnmount(() => {
         <div ref="stripEnd" />
       </template>
       <MediaGrid v-else :items="items" @open="viewer.open" />
+      <template v-if="pluginCtx">
+        <PluginMount v-for="(s, i) in foots" :key="`${album.id}-foot-${i}`" :mount="s.mount" :ctx="pluginCtx" :plugin="s.plugin" />
+      </template>
     </template>
 
     <Teleport to="body">
@@ -292,6 +349,10 @@ onBeforeUnmount(() => {
 <style scoped>
 .gap {
   flex: 1;
+}
+
+.iconbtn--on {
+  color: var(--accent);
 }
 
 .head {

@@ -1,0 +1,230 @@
+# Plugins
+
+A plugin changes how the site shows albums. It is a folder of JavaScript and
+CSS on the server, so a format only you use can have its own view without
+that view living in this repository.
+
+A plugin can:
+
+- **Render an album**: take over the album page from the grid and the strip.
+- **Add to the album page**: put something above or below the files, such as
+  notes, a chapter list or credits.
+
+Plugins run in every signed-in person's browser with that person's session,
+the same as the site's own code. Install only what you wrote or have read.
+
+## Installing
+
+Plugins live in `PLUGINS_DIR`, which defaults to `plugins` inside `DATA_DIR`
+(`/data/plugins` in the Docker image). Each plugin is a folder there that holds
+a `plugin.json`:
+
+```
+/data/plugins/
+  spread/
+    plugin.json
+    index.js
+    spread.css
+```
+
+The site looks at the folder again every few seconds. A plugin that is added,
+changed or removed takes effect the next time a page is loaded. Nothing needs
+a restart.
+
+With Docker, the simplest way to keep plugins outside the data volume is to
+mount a folder and point `PLUGINS_DIR` at it:
+
+```yaml
+    environment:
+      PLUGINS_DIR: /plugins
+    volumes:
+      - ./web-plugins:/plugins:ro
+```
+
+You can also copy a plugin into the data volume. The image has no shell, but
+`docker cp` still works. The first time, copy the parent folder so the layout
+comes out right:
+
+```sh
+docker cp ./plugins sendmemes-web:/data/plugins          # first time: makes /data/plugins/<each plugin>
+docker cp ./plugins/spread sendmemes-web:/data/plugins/  # later: one plugin
+```
+
+The admin page (Admin → Plugins) lists every folder it found. A broken plugin
+is listed with the reason it was not loaded.
+
+## plugin.json
+
+```json
+{
+  "id": "spread",
+  "name": "Two-page spread",
+  "version": "1.0.0",
+  "description": "Shows a comic two pages at a time.",
+  "entry": "index.js",
+  "styles": ["spread.css"],
+  "api": 1
+}
+```
+
+| Field | |
+|---|---|
+| `id` | Lower-case letters, digits, `.`, `_`, `-`; up to 64 characters. It must be unique among the installed plugins. It becomes part of the URL `/plugins/<id>/…`. |
+| `entry` | The ES module to import, relative to the folder; `.js` or `.mjs`. It may import other files in the folder with relative paths. |
+| `styles` | Stylesheets to add to every page, relative to the folder. Optional. |
+| `api` | The plugin API version it was written for. A plugin that asks for a newer version than the site offers is not loaded. Optional; the default is 1. |
+| `name`, `version`, `description` | Shown on the admin page. |
+
+Files are served only to signed-in people, and only from inside the plugin's
+own folder. Hidden files (names that start with `.`) are never served.
+
+## The module
+
+The entry module's default export is called once, when the site starts, with
+the plugin API:
+
+```js
+export default function setup(api) {
+  api.registerAlbumRenderer({ id: 'spread', mount(el, ctx) { /* … */ } })
+}
+```
+
+It may be `async`. A plugin that throws while loading is skipped, and the
+reason is logged to the browser console. Plugins get at most a few seconds to
+load before an album page opens without them.
+
+### The API (version 1)
+
+```ts
+interface PluginAPI {
+  version: 1
+  id: string                      // this plugin's id
+  lang: 'en' | 'zh'               // the page's language when it loaded
+  registerAlbumRenderer(r: AlbumRenderer): void
+  registerSlot(slot: 'album-head' | 'album-foot', s: SlotRenderer): void
+  mediaUrl(m: Media, variant: 'thumb' | 'view' | 'orig'): string
+}
+
+interface AlbumRenderer {
+  id: string                      // the display an album names to use it
+  label?: string                  // the tooltip on the button that turns it on and off
+  match?(album: Album): boolean   // claims albums that name no renderer
+  mount(el: HTMLElement, ctx: AlbumContext): void | (() => void)
+}
+
+interface SlotRenderer {
+  match?(album: Album): boolean   // only these albums; without it, every album
+  mount(el: HTMLElement, ctx: AlbumContext): void | (() => void)
+}
+
+interface AlbumContext {
+  album: AlbumDetail              // see below; files in album order
+  resume: Progress | null         // where this person left the album
+  mediaUrl(m: Media, variant: 'thumb' | 'view' | 'orig'): string
+  open(index: number): void       // the site's own viewer, at album.media[index]
+  progress(m: Media): void        // "got this far", for Continue from…
+  lang: 'en' | 'zh'
+}
+```
+
+`mount` is given an empty element and owns everything inside it. If it returns
+a function, the site calls that function when the album goes away, which
+happens when the person leaves the page, opens another album, or switches the
+view. Use it to remove listeners and timers.
+
+An album, as `album` and `match` see it:
+
+```ts
+interface Album {
+  id: string
+  name: string
+  folder: string                  // the folder holding it, e.g. "Media/Comics"
+  mode: string                    // the bot's send mode
+  display: string                 // "grid", "reader", or a renderer id
+  attributes?: Record<string, unknown>   // free-form, set in the bot's dashboard
+  count: number
+  likes: number
+  nsfw: boolean
+  updated_at: string
+  cover: Media | null
+}
+
+interface AlbumDetail extends Album {
+  media: Media[]
+}
+
+interface Media {
+  id: string
+  kind: 'image' | 'video'
+  name: string                    // the file name
+  size: number
+  album_id: string
+  album_name: string
+}
+```
+
+`mediaUrl` variants: `thumb` is a small square-ish preview, `view` fits a
+screen, and `orig` is the file as stored. Use `orig` for video.
+
+## Which albums a renderer shows
+
+The site checks these in order:
+
+1. **The album names the renderer.** In the bot's dashboard, go to Albums →
+   Settings → Viewer display → *Plugin renderer…* and enter the renderer's id.
+2. **A renderer claims it.** Each renderer's `match` is asked, in the order the
+   plugins loaded. The first that returns `true` shows the album. Matching on
+   attributes keeps the choice with the album, for example
+   `album.attributes?.layout === 'spread'`. Attributes are set in the same
+   dashboard dialog, or in bulk with the batch editor.
+3. **Otherwise** the album is shown as a grid or a strip, as it would be
+   without plugins.
+
+An album that names a renderer the site does not have falls back to step 3.
+A renderer whose `mount` throws does too, and the person sees a short notice.
+On an album a renderer shows, the ✦ button in the top bar switches between
+the renderer and the ordinary view.
+
+## Slots
+
+| Slot | Where |
+|---|---|
+| `album-head` | Under the album's title and details, above the files |
+| `album-foot` | Below the files |
+
+Slots are added in every view, the renderer's included.
+
+```js
+api.registerSlot('album-head', {
+  match: (album) => typeof album.attributes?.notes === 'string',
+  mount(el, ctx) {
+    const p = document.createElement('p')
+    p.textContent = ctx.album.attributes.notes
+    el.append(p)
+  },
+})
+```
+
+## What a plugin can reach
+
+The page's content security policy applies to plugins as well:
+
+- Scripts, styles, fonts and `fetch` must come from this site. A plugin cannot
+  load code or data from another host. Put what it needs in its folder, where
+  it is served at `/plugins/<id>/…`.
+- Images can come from this site, `blob:` or `data:` URLs.
+- The site's own API (`/api/…`) answers as the signed-in person. A plugin sees
+  exactly what that person sees, and nothing more.
+
+The page's CSS variables can be used for a look that matches the site:
+`--sp-1` … `--sp-6` for spacing, `--fs-xs` … `--fs-xl` for type sizes, and
+`--accent`, `--muted`, `--line` for colours. Scope your own class names, for
+example with your id as a prefix, so two plugins do not collide.
+
+## An example
+
+[`examples/plugins/spread`](../examples/plugins/spread) shows a comic two
+pages at a time, right to left when the album's attributes say
+`{"direction": "rtl"}`. To try it, copy the folder into `PLUGINS_DIR`. Then
+either set an album's display to `spread`, or give the album the attributes
+`{"layout": "spread"}`.
