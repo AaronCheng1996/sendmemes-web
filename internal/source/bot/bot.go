@@ -58,15 +58,17 @@ func New(baseURL, viewerKey string) *Source {
 func (s *Source) Name() string { return "bot" }
 
 type albumDTO struct {
-	ID         int       `json:"id"`
-	Name       string    `json:"name"`
-	Path       string    `json:"path"`
-	Mode       string    `json:"mode"`
-	MediaCount int       `json:"media_count"`
-	Likes      int       `json:"likes"`
-	UpdatedAt  time.Time `json:"updated_at"`
-	CoverURL   string    `json:"cover_url"`
-	NSFW       *bool     `json:"nsfw"`
+	ID         int             `json:"id"`
+	Name       string          `json:"name"`
+	Path       string          `json:"path"`
+	Mode       string          `json:"mode"`
+	Display    string          `json:"display"`
+	Attributes json.RawMessage `json:"attributes"`
+	MediaCount int             `json:"media_count"`
+	Likes      int             `json:"likes"`
+	UpdatedAt  time.Time       `json:"updated_at"`
+	CoverURL   string          `json:"cover_url"`
+	NSFW       *bool           `json:"nsfw"`
 	Media      []struct {
 		ID       int    `json:"id"`
 		Kind     string `json:"kind"`
@@ -101,6 +103,7 @@ func (s *Source) Load(ctx context.Context, prev *library.Snapshot) ([]library.Al
 		}
 		a := library.Album{
 			ID: strconv.Itoa(d.ID), Name: d.Name, Path: d.Path, Mode: d.Mode,
+			Display: d.Display, Attributes: d.Attributes,
 			Likes: d.Likes, UpdatedAt: d.UpdatedAt, CoverID: mediaIDFromURL(d.CoverURL),
 			// A bot too old to say leaves us to assume the worst: the mistake
 			// to avoid is showing it.

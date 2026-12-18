@@ -176,15 +176,20 @@ type mediaJSON struct {
 }
 
 type albumJSON struct {
-	ID        string     `json:"id"`
-	Name      string     `json:"name"`
-	Folder    string     `json:"folder"`
-	Mode      string     `json:"mode"`
-	Count     int        `json:"count"`
-	Likes     int        `json:"likes"`
-	NSFW      bool       `json:"nsfw"`
-	UpdatedAt time.Time  `json:"updated_at"`
-	Cover     *mediaJSON `json:"cover"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Folder string `json:"folder"`
+	Mode   string `json:"mode"`
+	// Display is how to show the album, always set: "grid", "reader" or a
+	// plugin renderer's id. A page without that renderer uses grid, or
+	// reader when Mode is Order.
+	Display    string          `json:"display"`
+	Attributes json.RawMessage `json:"attributes,omitempty"`
+	Count      int             `json:"count"`
+	Likes      int             `json:"likes"`
+	NSFW       bool            `json:"nsfw"`
+	UpdatedAt  time.Time       `json:"updated_at"`
+	Cover      *mediaJSON      `json:"cover"`
 }
 
 func toMedia(snap *library.Snapshot, m *library.Media) mediaJSON {
@@ -196,7 +201,10 @@ func toMedia(snap *library.Snapshot, m *library.Media) mediaJSON {
 }
 
 func toAlbum(snap *library.Snapshot, a *library.Album) albumJSON {
-	out := albumJSON{ID: a.ID, Name: a.Name, Folder: a.Folder(), Mode: a.Mode, Count: len(a.Media), Likes: a.Likes, NSFW: a.NSFW, UpdatedAt: a.UpdatedAt}
+	out := albumJSON{
+		ID: a.ID, Name: a.Name, Folder: a.Folder(), Mode: a.Mode, Display: a.ShownAs(), Attributes: a.Attributes,
+		Count: len(a.Media), Likes: a.Likes, NSFW: a.NSFW, UpdatedAt: a.UpdatedAt,
+	}
 	if m := snap.Media(a.CoverID); m != nil {
 		c := toMedia(snap, m)
 		out.Cover = &c

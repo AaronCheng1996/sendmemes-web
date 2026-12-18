@@ -15,8 +15,13 @@ export interface Album {
   id: string
   name: string
   folder: string
-  /** The bot's send mode. "Order" marks a comic. */
+  /** The bot's send mode. */
   mode: string
+  /** How to show the album: "grid", "reader", or the id of a renderer a
+   *  plugin registers. Absent from a server older than it. */
+  display?: string
+  /** The album's free-form settings for renderers and plugins. */
+  attributes?: Record<string, unknown>
   count: number
   likes: number
   nsfw: boolean

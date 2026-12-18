@@ -44,15 +44,34 @@ type Media struct {
 
 // Album is a folder of media.
 type Album struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Path      string    `json:"path"` // folder path, the album's own name included
-	Mode      string    `json:"mode"` // the bot's send mode; "Order" marks a comic
-	Likes     int       `json:"likes"`
-	UpdatedAt time.Time `json:"updated_at"`
-	CoverID   string    `json:"cover_id"`
-	NSFW      bool      `json:"nsfw"`
-	Media     []Media   `json:"media"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Path string `json:"path"` // folder path, the album's own name included
+	Mode string `json:"mode"` // the bot's send mode
+	// Display is how to show the album: "grid", "reader", or the id of a
+	// renderer a plugin registers. Empty from a source that does not say;
+	// ShownAs then decides.
+	Display string `json:"display,omitempty"`
+	// Attributes is the album's free-form settings for renderers and plugins,
+	// a JSON object passed through as the bot gave it.
+	Attributes json.RawMessage `json:"attributes,omitempty"`
+	Likes      int             `json:"likes"`
+	UpdatedAt  time.Time       `json:"updated_at"`
+	CoverID    string          `json:"cover_id"`
+	NSFW       bool            `json:"nsfw"`
+	Media      []Media         `json:"media"`
+}
+
+// ShownAs is how to show the album: its own display, or, from a source too
+// old to send one, the rule the bot applies itself (Order reads as a comic).
+func (a *Album) ShownAs() string {
+	if a.Display != "" {
+		return a.Display
+	}
+	if a.Mode == "Order" {
+		return "reader"
+	}
+	return "grid"
 }
 
 // Folder is the path of the folder holding the album.

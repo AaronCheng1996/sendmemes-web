@@ -10,6 +10,7 @@ import { ago, t } from '../lib/i18n'
 import { forgetProgress, markProgress, progressSent } from '../lib/progress'
 import { dwellTimer } from '../lib/seen'
 import { toast, useViewer } from '../lib/ui'
+import { shownAs } from '../lib/display'
 
 const route = useRoute()
 const router = useRouter()
@@ -35,7 +36,7 @@ async function load() {
     const a = await api.album(String(route.params.id))
     album.value = a
     progress.value = a.progress
-    reader.value = a.mode === 'Order'
+    reader.value = shownAs(a) === 'reader'
   } catch (err) {
     error.value = (err as Error).message
   }

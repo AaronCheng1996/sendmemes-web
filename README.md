@@ -9,7 +9,9 @@ manages the collection; this is for looking at it.
 - **Feed** – today's picks, one per screen; swipe for the next. What you
   have not seen yet comes first
 - **Albums** – search, sort, folders, a grid or a continuous reader. With the
-  bot as the source, the search also finds pictures by the text in them
+  bot as the source, the search also finds pictures by the text in them, and
+  each album's display (set on the bot's dashboard) picks grid or reader; an
+  album left on auto reads as a comic when its send mode is Order
 - **Carrying on** – each account's albums remember where it left them, and
   Albums starts with those it has not finished. Any album plays as a
   slideshow, full screen where the browser allows
