@@ -1,6 +1,10 @@
 package httpapi
 
 import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"path"
 	"strings"
@@ -75,4 +79,30 @@ func (s *Server) pluginStatus() map[string]any {
 		return map[string]any{"dir": "", "items": []plugins.Plugin{}}
 	}
 	return map[string]any{"dir": s.Plugins.Dir(), "items": s.Plugins.List()}
+}
+
+// setPluginEnabled turns a plugin on or off for everyone, from the next page
+// load on.
+func (s *Server) setPluginEnabled(w http.ResponseWriter, r *http.Request, _ account.User) {
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if s.Plugins == nil {
+		fail(w, http.StatusNotFound, "not found")
+		return
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&body); err != nil || body.Enabled == nil {
+		fail(w, http.StatusBadRequest, "send {\"enabled\": true|false}")
+		return
+	}
+	if err := s.Plugins.SetEnabled(r.PathValue("id"), *body.Enabled); err != nil {
+		if errors.Is(err, plugins.ErrNotFound) {
+			fail(w, http.StatusNotFound, "not found")
+			return
+		}
+		slog.Error("saving the plugin state failed", "err", err)
+		fail(w, http.StatusInternalServerError, "could not save")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

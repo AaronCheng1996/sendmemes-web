@@ -5,6 +5,7 @@ import AppIcon from '../components/AppIcon.vue'
 import { forgetPictures, loadMe, me, signOut } from '../lib/account'
 import { api } from '../lib/api'
 import { lang, msg, t, type LangChoice } from '../lib/i18n'
+import { pluginPages } from '../lib/plugins'
 import { prefs, SLIDE_SECONDS } from '../lib/prefs'
 import { checkPush, disablePush, enablePush, pushState, testPush, updatePush, type PushState } from '../lib/push'
 import { bytes, toast } from '../lib/ui'
@@ -137,6 +138,13 @@ const LANGS: { value: LangChoice; label: string }[] = [
         <button class="btn btn--primary" :disabled="!old || [...next].length < 8">{{ t('Change password') }}</button>
       </form>
       <RouterLink v-if="me.admin" class="row link" to="/admin">{{ t('Friends and the collection') }}<AppIcon name="next" :size="18" /></RouterLink>
+    </section>
+
+    <section v-if="pluginPages().length" class="group">
+      <h2>{{ t('Plugins') }}</h2>
+      <RouterLink v-for="p in pluginPages()" :key="`${p.plugin}/${p.path}`" class="row link" :to="`/p/${p.plugin}/${p.path}`">
+        {{ p.title }}<AppIcon name="next" :size="18" />
+      </RouterLink>
     </section>
 
     <section class="group">

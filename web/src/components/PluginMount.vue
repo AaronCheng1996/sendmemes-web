@@ -1,7 +1,7 @@
-<script setup lang="ts">
+<script setup lang="ts" generic="C">
 import { onBeforeUnmount, onMounted, useTemplateRef } from 'vue'
 
-import type { AlbumContext, Cleanup } from '../lib/plugins'
+import type { Cleanup } from '../lib/plugins'
 
 /**
  * Hands an element to a plugin to fill. The plugin owns everything inside it;
@@ -9,8 +9,8 @@ import type { AlbumContext, Cleanup } from '../lib/plugins'
  * another album is a fresh mount.
  */
 const props = defineProps<{
-  mount: (el: HTMLElement, ctx: AlbumContext) => Cleanup
-  ctx: AlbumContext
+  mount: (el: HTMLElement, ctx: C) => Cleanup
+  ctx: C
   plugin: string
 }>()
 const emit = defineEmits<{ failed: [err: unknown] }>()

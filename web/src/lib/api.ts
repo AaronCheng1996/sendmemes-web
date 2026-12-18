@@ -147,6 +147,7 @@ export interface PluginStatus {
   description?: string
   folder: string
   error?: string
+  disabled?: boolean
 }
 
 export interface Status {
@@ -299,6 +300,7 @@ export const admin = {
   status: () => call<Status>('/api/admin/status'),
   sync: () => send('POST', '/api/admin/sync'),
   warm: () => send('POST', '/api/admin/warm'),
+  setPlugin: (id: string, enabled: boolean) => send('PATCH', `/api/admin/plugins/${encodeURIComponent(id)}`, { enabled }),
 }
 
 export const progressPath = (album: string) => `/api/progress/${encodeURIComponent(album)}`

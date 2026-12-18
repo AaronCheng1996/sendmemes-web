@@ -25,7 +25,7 @@ func TestPluginsAreServedToPeopleSignedIn(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s.server.Plugins = plugins.New(dir)
+	s.server.Plugins = plugins.New(dir, "")
 
 	if w := do(s, "GET", "/api/plugins", ""); w.Code != http.StatusUnauthorized {
 		t.Fatalf("signed out: %d", w.Code)
@@ -70,5 +70,18 @@ func TestPluginsAreServedToPeopleSignedIn(t *testing.T) {
 	}
 	if len(status.Plugins.Items) != 2 || status.Plugins.Items[0].Error == "" || status.Plugins.Items[1].Error != "" {
 		t.Fatalf("status: %+v", status.Plugins)
+	}
+
+	if w := do(s.as("friend"), "PATCH", "/api/admin/plugins/comic", `{"enabled":false}`); w.Code != http.StatusForbidden {
+		t.Fatalf("a friend turned a plugin off: %d", w.Code)
+	}
+	if w := do(s.as("admin"), "PATCH", "/api/admin/plugins/comic", `{"enabled":false}`); w.Code != http.StatusNoContent {
+		t.Fatalf("turning it off: %d %s", w.Code, w.Body)
+	}
+	if w := do(s.as("friend"), "GET", "/plugins/comic/main.js", ""); w.Code != http.StatusNotFound {
+		t.Fatalf("a plugin turned off is still served: %d", w.Code)
+	}
+	if w := do(s.as("admin"), "PATCH", "/api/admin/plugins/comic", `{}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("no enabled: %d", w.Code)
 	}
 }

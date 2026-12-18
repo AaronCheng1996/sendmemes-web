@@ -6,6 +6,7 @@ import { isSaved, toggleSaved } from '../lib/account'
 import { useAutoAdvance } from '../lib/autoAdvance'
 import { t } from '../lib/i18n'
 import { prefs, SLIDE_SECONDS } from '../lib/prefs'
+import { actionsFor, runAction } from '../lib/plugins'
 import { dwellTimer, markSeen } from '../lib/seen'
 import { bytes, download, isGif, isLong, share } from '../lib/ui'
 import AppIcon from './AppIcon.vue'
@@ -615,6 +616,9 @@ onBeforeUnmount(() => {
         <button class="iconbtn" :class="{ lb__saved: isSaved(current) }" :aria-pressed="isSaved(current)" :aria-label="t('Like')" @click="toggleSaved(current)"><AppIcon name="heart" :filled="isSaved(current)" /></button>
         <button class="iconbtn" :aria-label="t('Share')" @click="share(current)"><AppIcon name="share" /></button>
         <button class="iconbtn" :aria-label="t('Download')" @click="download(current)"><AppIcon name="download" /></button>
+        <button v-for="a in actionsFor(current)" :key="`${a.plugin}:${a.id}`" class="iconbtn" :aria-label="a.label" :title="a.label" @click="runAction(a, current)">
+          <AppIcon :path="a.icon" name="sparkle" />
+        </button>
       </footer>
     </Transition>
 

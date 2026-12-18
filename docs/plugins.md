@@ -9,6 +9,10 @@ A plugin can:
 - **Render an album**: take over the album page from the grid and the strip.
 - **Add to the album page**: put something above or below the files, such as
   notes, a chapter list or credits.
+- **Add a button to the viewer**: beside Like, Share and Download, for one
+  file at a time.
+- **Label album cards**: a short badge on the cover in album lists.
+- **Add a page of its own**: at `/p/<plugin id>/<path>`, linked from Settings.
 
 Plugins run in every signed-in person's browser with that person's session,
 the same as the site's own code. Install only what you wrote or have read.
@@ -51,7 +55,9 @@ docker cp ./plugins/spread sendmemes-web:/data/plugins/  # later: one plugin
 ```
 
 The admin page (Admin → Plugins) lists every folder it found. A broken plugin
-is listed with the reason it was not loaded.
+is listed with the reason it was not loaded. Each working plugin there can be
+turned off and on again. That is remembered in `DATA_DIR/plugins.json`, outside
+the plugins folder, and takes effect on the next page load.
 
 ## plugin.json
 
@@ -102,6 +108,9 @@ interface PluginAPI {
   lang: 'en' | 'zh'               // the page's language when it loaded
   registerAlbumRenderer(r: AlbumRenderer): void
   registerSlot(slot: 'album-head' | 'album-foot', s: SlotRenderer): void
+  registerViewerAction(a: ViewerAction): void
+  registerAlbumBadge(b: AlbumBadge): void
+  registerPage(p: PluginPage): void
   mediaUrl(m: Media, variant: 'thumb' | 'view' | 'orig'): string
 }
 
@@ -166,6 +175,55 @@ interface Media {
 `mediaUrl` variants: `thumb` is a small square-ish preview, `view` fits a
 screen, and `orig` is the file as stored. Use `orig` for video.
 
+### Viewer buttons, badges and pages
+
+```ts
+interface ViewerAction {
+  id: string
+  label: string                   // the tooltip and accessible name
+  icon?: string                   // an SVG path in a 24×24 box, stroked like the site's icons
+  match?(m: Media): boolean       // only these files; without it, every file
+  run(m: Media, ctx: PageContext): void | Promise<void>
+}
+
+interface AlbumBadge {
+  match?(album: Album): boolean
+  text(album: Album): string | null | undefined   // nothing is shown for an empty one
+}
+
+interface PluginPage {
+  path: string                    // a-z, 0-9 and '-'; the page is /p/<plugin id>/<path>
+  title: string                   // its heading, and its link in Settings
+  mount(el: HTMLElement, ctx: PageContext): void | (() => void)
+}
+
+interface PageContext {
+  mediaUrl(m: Media, variant: 'thumb' | 'view' | 'orig'): string
+  toast(text: string): void       // a short message at the bottom of the screen
+  lang: 'en' | 'zh'
+}
+```
+
+A viewer button that throws, or whose promise fails, shows its error as a
+toast. A badge is plain text, never HTML.
+
+```js
+api.registerViewerAction({
+  id: 'copy-name',
+  label: 'Copy the file name',
+  icon: 'M9 9h11v11H9zM15 9V4H4v11h5',
+  run: async (m, ctx) => {
+    await navigator.clipboard.writeText(m.name)
+    ctx.toast('Copied')
+  },
+})
+
+api.registerAlbumBadge({
+  match: (album) => album.attributes?.layout === 'spread',
+  text: () => 'Spread',
+})
+```
+
 ## Which albums a renderer shows
 
 The site checks these in order:
@@ -220,6 +278,15 @@ The page's CSS variables can be used for a look that matches the site:
 `--sp-1` … `--sp-6` for spacing, `--fs-xs` … `--fs-xl` for type sizes, and
 `--accent`, `--muted`, `--line` for colours. Scope your own class names, for
 example with your id as a prefix, so two plugins do not collide.
+
+## Compatibility
+
+`api.version` is the plugin API's version. Within a version, the API only
+grows: new functions, new slots and new fields on what a plugin is handed.
+Nothing a plugin can rely on is renamed or removed, so a plugin written for
+version 1 keeps working on every site that offers version 1. A change that
+would break one becomes version 2. A plugin whose `api` is newer than what
+the site offers is listed on the admin page and not loaded.
 
 ## An example
 

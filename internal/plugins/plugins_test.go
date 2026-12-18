@@ -47,7 +47,7 @@ func TestScanChecksEachManifest(t *testing.T) {
 	write(t, dir, "notes/readme.txt", "not a plugin")
 	write(t, dir, ".hidden/plugin.json", `{"id":"hidden","entry":"index.js"}`)
 
-	got := byFolder(New(dir).List())
+	got := byFolder(New(dir, "").List())
 	if len(got) != 8 {
 		t.Fatalf("found %d plugins, want 8: %v", len(got), got)
 	}
@@ -67,13 +67,13 @@ func TestScanChecksEachManifest(t *testing.T) {
 			t.Errorf("%s: error %q, want it to mention %q", folder, p.Error, want)
 		}
 	}
-	if n := len(New(dir).Loaded()); n != 1 {
+	if n := len(New(dir, "").Loaded()); n != 1 {
 		t.Fatalf("%d loaded, want 1", n)
 	}
 }
 
 func TestNoFolderMeansNoPlugins(t *testing.T) {
-	if l := New(filepath.Join(t.TempDir(), "absent")).List(); l == nil || len(l) != 0 {
+	if l := New(filepath.Join(t.TempDir(), "absent"), "").List(); l == nil || len(l) != 0 {
 		t.Fatalf("got %v", l)
 	}
 }
@@ -85,7 +85,7 @@ func TestOpenStaysInsideThePlugin(t *testing.T) {
 	write(t, dir, "p/lib/util.js", "util")
 	write(t, dir, "p/.env", "SECRET=1")
 	write(t, dir, "secret.txt", "outside")
-	r := New(dir)
+	r := New(dir, "")
 
 	f, err := r.Open("p", "lib/util.js")
 	if err != nil {
@@ -112,7 +112,7 @@ func TestOpenStaysInsideThePlugin(t *testing.T) {
 func TestPluginsAreFoundAgainAfterAWhile(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Unix(0, 0)
-	r := New(dir)
+	r := New(dir, "")
 	r.now = func() time.Time { return now }
 	if len(r.List()) != 0 {
 		t.Fatal("empty folder")
@@ -125,5 +125,36 @@ func TestPluginsAreFoundAgainAfterAWhile(t *testing.T) {
 	now = now.Add(rescanAfter)
 	if len(r.Loaded()) != 1 {
 		t.Fatal("a new plugin was not found")
+	}
+}
+
+func TestAPluginTurnedOffStaysOff(t *testing.T) {
+	dir, state := t.TempDir(), filepath.Join(t.TempDir(), "plugins.json")
+	write(t, dir, "p/plugin.json", `{"id":"p","entry":"index.js"}`)
+	write(t, dir, "p/index.js", "")
+	r := New(dir, state)
+	if err := r.SetEnabled("p", false); err != nil {
+		t.Fatal(err)
+	}
+	if p := r.List()[0]; !p.Disabled || p.Loaded() {
+		t.Fatalf("after turning it off: %+v", p)
+	}
+	if _, err := r.Open("p", "index.js"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a plugin turned off is still served: %v", err)
+	}
+
+	// A restart remembers.
+	again := New(dir, state)
+	if len(again.Loaded()) != 0 {
+		t.Fatal("turned back on by a restart")
+	}
+	if err := again.SetEnabled("p", true); err != nil {
+		t.Fatal(err)
+	}
+	if len(New(dir, state).Loaded()) != 1 {
+		t.Fatal("turning it on was not saved")
+	}
+	if err := again.SetEnabled("Not An Id", false); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("bad id: %v", err)
 	}
 }

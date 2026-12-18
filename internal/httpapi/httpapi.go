@@ -101,6 +101,7 @@ func (s *Server) Handler() http.Handler {
 	admin("GET /api/admin/status", s.status)
 	admin("POST /api/admin/sync", s.syncNow)
 	admin("POST /api/admin/warm", s.warmNow)
+	admin("PATCH /api/admin/plugins/{id}", s.setPluginEnabled)
 
 	open("/api/", func(w http.ResponseWriter, _ *http.Request) { fail(w, http.StatusNotFound, "not found") })
 	open("/", s.app)

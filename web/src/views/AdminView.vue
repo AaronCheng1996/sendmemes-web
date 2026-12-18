@@ -122,6 +122,22 @@ async function warmNow() {
   window.setTimeout(refreshStatus, 300)
 }
 
+/** The plugin being switched, while the request is out. */
+const switching = ref('')
+
+async function setPlugin(id: string, on: boolean) {
+  switching.value = id
+  try {
+    await admin.setPlugin(id, on)
+    status.value = await admin.status()
+    toast(on ? t('Turned on; it loads on the next page load.') : t('Turned off from the next page load.'))
+  } catch (err) {
+    toast((err as Error).message)
+  } finally {
+    switching.value = ''
+  }
+}
+
 async function sync() {
   syncing.value = true
   await attempt(async () => {
@@ -257,9 +273,12 @@ async function sync() {
       <div v-for="p in status.plugins.items" :key="p.folder" class="pool">
         <div class="row">
           <span>{{ p.name || p.folder }} <small v-if="p.version">{{ p.version }}</small></span>
-          <small>{{ p.id || p.folder }}</small>
+          <button v-if="!p.error" class="btn" :disabled="switching === p.id" @click="setPlugin(p.id, !!p.disabled)">
+            {{ p.disabled ? t('Turn on') : t('Turn off') }}
+          </button>
         </div>
-        <small v-if="p.description">{{ p.description }}</small>
+        <small>{{ p.id || p.folder }}<template v-if="p.description"> · {{ p.description }}</template></small>
+        <p v-if="p.disabled">{{ t('Turned off: nobody loads it until it is turned on again.') }}</p>
         <p v-if="p.error" class="warn">{{ t('Not loaded: {error}', { error: p.error }) }}</p>
       </div>
       <p v-if="!status.plugins.items.length">{{ t('None installed. A plugin is a folder with a plugin.json in {dir}.', { dir: status.plugins.dir }) }}</p>

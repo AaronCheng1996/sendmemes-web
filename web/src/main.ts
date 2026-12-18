@@ -3,6 +3,7 @@ import { createApp } from 'vue'
 import App from './App.vue'
 import { me, ready } from './lib/account'
 import { session } from './lib/api'
+import { loadPlugins } from './lib/plugins'
 import { checkPush } from './lib/push'
 import router from './router'
 import './style.css'
@@ -26,5 +27,9 @@ navigator.serviceWorker?.addEventListener('message', (e: MessageEvent<{ open?: u
 })
 
 void ready().then(() => {
-  if (me.value) void checkPush()
+  if (!me.value) return
+  void checkPush()
+  // Viewer buttons and album badges come from plugins on every page, not
+  // only on an album's.
+  void loadPlugins()
 })

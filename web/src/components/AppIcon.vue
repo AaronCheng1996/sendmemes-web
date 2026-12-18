@@ -31,7 +31,8 @@ export type IconName = keyof typeof PATHS
 </script>
 
 <script setup lang="ts">
-defineProps<{ name: IconName; size?: number; filled?: boolean }>()
+/** path draws an icon of the caller's own (a plugin's) in place of a named one. */
+defineProps<{ name?: IconName; path?: string; size?: number; filled?: boolean }>()
 </script>
 
 <template>
@@ -46,6 +47,6 @@ defineProps<{ name: IconName; size?: number; filled?: boolean }>()
     stroke-linejoin="round"
     aria-hidden="true"
   >
-    <path :d="PATHS[name]" />
+    <path :d="path ?? (name ? PATHS[name] : '')" />
   </svg>
 </template>

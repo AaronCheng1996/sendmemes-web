@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/AaronCheng1996/sendmemes-web/internal/atomicfile"
 )
 
 // APIVersion is the plugin API this site offers. A plugin written for a newer
@@ -56,10 +58,12 @@ type Plugin struct {
 	Folder string `json:"folder"`
 	// Error says why the plugin is not loaded; empty when it is.
 	Error string `json:"error,omitempty"`
+	// Disabled is set when an admin turned it off.
+	Disabled bool `json:"disabled,omitempty"`
 }
 
 // Loaded reports whether the web app should load it.
-func (p *Plugin) Loaded() bool { return p.Error == "" }
+func (p *Plugin) Loaded() bool { return p.Error == "" && !p.Disabled }
 
 // URL is where a file of the plugin is served.
 func (p *Plugin) URL(file string) string { return "/plugins/" + p.ID + "/" + file }
@@ -67,18 +71,80 @@ func (p *Plugin) URL(file string) string { return "/plugins/" + p.ID + "/" + fil
 // Registry lists the plugins in a folder, scanning it again when the last
 // scan is a few seconds old.
 type Registry struct {
-	dir string
-	now func() time.Time
+	dir   string
+	state string // where the ids of turned-off plugins are kept; "" keeps them in memory
+	now   func() time.Time
 
-	mu      sync.Mutex
-	scanned time.Time
-	list    []Plugin
+	mu       sync.Mutex
+	scanned  time.Time
+	list     []Plugin
+	disabled map[string]bool
 }
 
 // New makes a registry for the plugins in dir. A dir that does not exist
-// simply holds none.
-func New(dir string) *Registry {
-	return &Registry{dir: dir, now: time.Now}
+// simply holds none. Which plugins an admin turned off is kept in state, a
+// file outside dir, since dir may well be mounted read-only.
+func New(dir, state string) *Registry {
+	r := &Registry{dir: dir, state: state, now: time.Now, disabled: map[string]bool{}}
+	if raw, err := os.ReadFile(state); err == nil {
+		var saved stateFile
+		if json.Unmarshal(raw, &saved) == nil {
+			for _, id := range saved.Disabled {
+				r.disabled[id] = true
+			}
+		}
+	}
+	return r
+}
+
+type stateFile struct {
+	Disabled []string `json:"disabled"`
+}
+
+// SetEnabled turns a plugin on or off, by id. It takes effect on the next
+// page load; an id that is not installed is remembered all the same, so a
+// plugin turned off stays off while it is being replaced.
+func (r *Registry) SetEnabled(id string, on bool) error {
+	if !idPattern.MatchString(id) {
+		return ErrNotFound
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	was := r.disabled[id]
+	if on {
+		delete(r.disabled, id)
+	} else {
+		r.disabled[id] = true
+	}
+	if err := r.saveState(); err != nil {
+		if was {
+			r.disabled[id] = true
+		} else {
+			delete(r.disabled, id)
+		}
+		return err
+	}
+	r.list = nil // rescan, to mark it
+	return nil
+}
+
+func (r *Registry) saveState() error {
+	if r.state == "" {
+		return nil
+	}
+	ids := make([]string, 0, len(r.disabled))
+	for id := range r.disabled {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	raw, err := json.Marshal(stateFile{Disabled: ids})
+	if err != nil {
+		return err
+	}
+	if err := atomicfile.Write(r.state, raw); err != nil {
+		return fmt.Errorf("save plugin state: %w", err)
+	}
+	return nil
 }
 
 // Dir is the folder plugins are installed in.
@@ -90,6 +156,9 @@ func (r *Registry) List() []Plugin {
 	defer r.mu.Unlock()
 	if r.list == nil || r.now().Sub(r.scanned) >= rescanAfter {
 		r.list = scan(r.dir)
+		for i := range r.list {
+			r.list[i].Disabled = r.list[i].Error == "" && r.disabled[r.list[i].ID]
+		}
 		r.scanned = r.now()
 	}
 	return slices.Clone(r.list)

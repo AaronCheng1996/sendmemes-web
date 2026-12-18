@@ -20,6 +20,7 @@ const router = createRouter({
     { path: '/saved', name: 'saved', component: () => import('./views/SavedView.vue') },
     { path: '/settings', name: 'settings', component: () => import('./views/SettingsView.vue') },
     { path: '/admin', name: 'admin', meta: { admin: true }, component: () => import('./views/AdminView.vue') },
+    { path: '/p/:plugin/:page', name: 'plugin-page', component: () => import('./views/PluginPageView.vue') },
     { path: '/login', name: 'login', meta: { open: true }, component: () => import('./views/LoginView.vue') },
     { path: '/join', name: 'join', meta: { open: true }, component: () => import('./views/JoinView.vue') },
     { path: '/:rest(.*)*', redirect: '/' },

@@ -103,7 +103,7 @@ func run() error {
 	api := &httpapi.Server{
 		Accounts: accounts, Store: store, Source: src, Media: mediaService,
 		Feed: feed, NSFWFeed: nsfwFeed, History: seen, Progress: left, Warm: warmer, Push: notify, App: app,
-		Plugins: plugins.New(cfg.PluginsDir),
+		Plugins: plugins.New(cfg.PluginsDir, filepath.Join(cfg.DataDir, "plugins.json")),
 	}
 	// No write timeout: a paused video may legitimately take hours to send.
 	srv := &http.Server{Handler: api.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
