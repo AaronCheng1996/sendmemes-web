@@ -87,9 +87,15 @@ func TestPlanPutsWhatIsWantedFirstAndNothingTwice(t *testing.T) {
 			t.Errorf("pick %s is not fetched as %s", m.ID, want)
 		}
 	}
-	// And the first screen of every album, not more.
+	// And the first screen of every album, not more. A file past it may still
+	// be fetched as one of the day's picks, which change with the date.
+	picked := map[string]bool{}
+	for _, m := range picks {
+		picked[m.ID] = true
+	}
 	for _, a := range snap.Safe().Albums {
-		if !seen[Job{a.Media[firstScreen-1], media.Thumb}] || seen[Job{a.Media[firstScreen], media.Thumb}] {
+		next := a.Media[firstScreen]
+		if !seen[Job{a.Media[firstScreen-1], media.Thumb}] || (seen[Job{next, media.Thumb}] && !picked[next.ID]) {
 			t.Errorf("album %s: the first screen is not exactly what is fetched", a.ID)
 		}
 	}
