@@ -167,6 +167,22 @@ type FileReader interface {
 	ReadFile(ctx context.Context, albumID, name string) ([]byte, error)
 }
 
+// Annotator is a Source that knows what annotation workers found on files.
+type Annotator interface {
+	// Annotations lists the results of kind on an album's files; every kind
+	// when kind is empty.
+	Annotations(ctx context.Context, albumID, kind string) ([]Annotation, error)
+}
+
+// Annotation is what an annotation worker found on one file. Data is the
+// worker's own JSON, passed through as the source gave it.
+type Annotation struct {
+	MediaID string          `json:"media"`
+	Kind    string          `json:"kind"`
+	Data    json.RawMessage `json:"data"`
+	Text    string          `json:"text,omitempty"`
+}
+
 // Watcher is a Source that can say when the library may have changed, so a
 // change shows up without waiting for the next scheduled sync.
 type Watcher interface {

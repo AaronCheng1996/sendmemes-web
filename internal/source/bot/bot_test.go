@@ -83,6 +83,12 @@ func (f *fakeBot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		detail(1, f.updated)
 	case "GET /v1/viewer/albums/2":
 		detail(2, day)
+	case "GET /v1/viewer/albums/1/annotations":
+		if r.URL.Query().Get("kind") != "tags" {
+			io.WriteString(w, `{"items":[]}`)
+			return
+		}
+		io.WriteString(w, `{"items":[{"image_id":10,"kind":"tags","data":{"tags":["cat"]},"text":"cat"}]}`)
 	case "GET /v1/viewer/albums/1/files/Ch1 - notes.txt":
 		io.WriteString(w, "notes")
 	case "POST /v1/viewer/albums/1/like":
@@ -274,5 +280,18 @@ func TestAlbumFiles(t *testing.T) {
 	}
 	if _, err := src.ReadFile(t.Context(), "1", "other.txt"); !errors.Is(err, library.ErrNotFound) {
 		t.Fatalf("a file the bot does not have: %v", err)
+	}
+}
+
+// Annotations come through with the site's own media ids; a bot without the
+// route has none.
+func TestAnnotations(t *testing.T) {
+	_, src, _ := setup(t)
+	got, err := src.Annotations(t.Context(), "1", "tags")
+	if err != nil || len(got) != 1 || got[0].MediaID != "10" || string(got[0].Data) != `{"tags":["cat"]}` || got[0].Text != "cat" {
+		t.Fatalf("Annotations = %+v, %v", got, err)
+	}
+	if got, err := src.Annotations(t.Context(), "2", ""); err != nil || len(got) != 0 {
+		t.Fatalf("from a bot without them: %+v, %v", got, err)
 	}
 }

@@ -135,6 +135,7 @@ interface AlbumContext {
   files: AlbumFile[]              // the album's sidecar files; see below
   readFile(name: string): Promise<string>   // one of files, as text
   readJSON(name: string): Promise<unknown>  // one of files, parsed
+  annotations(kind?: string): Promise<Annotation[]>  // what workers found; see below
   lang: 'en' | 'zh'
 }
 ```
@@ -296,6 +297,31 @@ api.registerAlbumRenderer({
       gone = true
     }
   },
+})
+```
+
+## Annotations
+
+Annotation workers run outside the bot and report what they find on each
+file under a kind of their choosing (`tags`, `nsfw`, `characters`): see
+"Annotation workers" in the bot's README. `ctx.annotations(kind)` lists the
+results of one kind on the album's files, or of every kind when it is left
+out. `data` is the worker's own JSON; `media` is the file's id, as in
+`album.media`.
+
+```ts
+interface Annotation {
+  media: string                   // a file id from album.media
+  kind: string
+  data: Record<string, unknown>
+  text?: string                   // what the site's text search matches
+}
+```
+
+```js
+ctx.annotations('tags').then((found) => {
+  const tags = new Map(found.map((a) => [a.media, a.data.tags]))
+  // … show tags.get(m.id) beside each file m
 })
 ```
 

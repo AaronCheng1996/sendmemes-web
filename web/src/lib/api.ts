@@ -41,6 +41,16 @@ export interface AlbumFile {
   error?: string
 }
 
+/** What an annotation worker found on one file: tags, a score, anything
+ *  the worker chose. data is its own JSON. */
+export interface Annotation {
+  /** The file's id, as in AlbumDetail.media. */
+  media: string
+  kind: string
+  data: Record<string, unknown>
+  text?: string
+}
+
 export interface AlbumDetail extends Album {
   media: Media[]
   /** The album's sidecar files. Absent from a server older than them. */
@@ -295,6 +305,9 @@ export const api = {
   albums: (q: { room: Room; q: string; folder: string; sort: Sort; offset: number; limit: number }) =>
     call<AlbumPage>(`/api/albums?${query(q)}`),
   album: (id: string) => call<AlbumDetail>(`/api/albums/${id}`),
+  /** What annotation workers found on an album's files, of one kind or all. */
+  albumAnnotations: (id: string, kind = '') =>
+    call<{ items: Annotation[] }>(`/api/albums/${encodeURIComponent(id)}/annotations?${query({ kind })}`),
   /** The text of one of an album's sidecar files. */
   albumFile: async (id: string, name: string) =>
     (await request(`/api/albums/${encodeURIComponent(id)}/files/${encodeURIComponent(name)}`)).text(),

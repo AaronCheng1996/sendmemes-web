@@ -309,6 +309,9 @@ func TestAlbumFiles(t *testing.T) {
 		}
 	}
 
+	if w := do(friend, "GET", "/api/albums/"+cats+"/annotations?kind=tags", ""); w.Code != http.StatusOK || w.Body.String() != `{"items":[]}`+"\n" {
+		t.Errorf("annotations from a source without them: %d %q", w.Code, w.Body)
+	}
 	if w := do(friend, "GET", "/api/albums/"+cats+"/files/notes.txt", ""); w.Code != http.StatusNotFound {
 		t.Errorf("a file the album does not have: %d", w.Code)
 	}

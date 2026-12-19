@@ -4,7 +4,7 @@
 // carries on with what it has built in. docs/plugins.md describes the API.
 import { ref } from 'vue'
 
-import { api, mediaUrl, type Album, type AlbumDetail, type AlbumFile, type Media, type Progress, type Variant } from './api'
+import { api, mediaUrl, type Album, type AlbumDetail, type AlbumFile, type Annotation, type Media, type Progress, type Variant } from './api'
 import { lang } from './i18n'
 import { toast } from './ui'
 
@@ -28,6 +28,9 @@ export interface AlbumContext {
   readFile(name: string): Promise<string>
   /** Reads one of files by name and parses it as JSON. */
   readJSON<T = unknown>(name: string): Promise<T>
+  /** What annotation workers found on the album's files, of one kind or
+   *  every kind. Each names its file by id, as in album.media. */
+  annotations(kind?: string): Promise<Annotation[]>
   /** The page's language: 'en' or 'zh'. */
   lang: string
 }

@@ -80,6 +80,7 @@ func (s *Server) Handler() http.Handler {
 	user("GET /api/albums/random", s.randomAlbum)
 	user("GET /api/albums/{id}", s.album)
 	user("GET /api/albums/{id}/files/{name}", s.albumFile)
+	user("GET /api/albums/{id}/annotations", s.albumAnnotations)
 	user("GET /api/search", s.search)
 	user("GET /api/progress", s.resume)
 	user("PUT /api/progress/{album}", s.setProgress)
@@ -358,6 +359,27 @@ func (s *Server) albumFile(w http.ResponseWriter, r *http.Request, u account.Use
 	h.Set("Content-Security-Policy", "sandbox")
 	h.Set("Cache-Control", "private, no-cache")
 	w.Write(body)
+}
+
+// albumAnnotations lists what annotation workers found on an album's files,
+// of ?kind= or every kind, for plugins.
+func (s *Server) albumAnnotations(w http.ResponseWriter, r *http.Request, u account.User) {
+	_, a := s.findAlbum(u, r.PathValue("id"))
+	if a == nil {
+		fail(w, http.StatusNotFound, "album not found")
+		return
+	}
+	items := []library.Annotation{}
+	if src, ok := s.Source.(library.Annotator); ok {
+		got, err := src.Annotations(r.Context(), a.ID, r.URL.Query().Get("kind"))
+		if err != nil {
+			slog.Warn("cannot read annotations", "album", a.ID, "err", err)
+			fail(w, http.StatusBadGateway, "the library could not be read")
+			return
+		}
+		items = got
+	}
+	reply(w, map[string]any{"items": items})
 }
 
 // sidecarType is what a sidecar file is sent as.

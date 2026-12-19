@@ -164,6 +164,31 @@ func (s *Source) loadAlbum(ctx context.Context, albumID string) (albumDetail, er
 	return albumDetail{media: media, files: d.Files}, nil
 }
 
+// Annotations lists what annotation workers found on an album's files. A
+// bot too old to have them has none.
+func (s *Source) Annotations(ctx context.Context, albumID, kind string) ([]library.Annotation, error) {
+	var page struct {
+		Items []struct {
+			ImageID int             `json:"image_id"`
+			Kind    string          `json:"kind"`
+			Data    json.RawMessage `json:"data"`
+			Text    string          `json:"text"`
+		} `json:"items"`
+	}
+	path := "/v1/viewer/albums/" + url.PathEscape(albumID) + "/annotations?" + url.Values{"kind": {kind}}.Encode()
+	if err := s.getJSON(ctx, path, &page); err != nil {
+		if errors.Is(err, library.ErrNotFound) {
+			return []library.Annotation{}, nil
+		}
+		return nil, err
+	}
+	out := make([]library.Annotation, 0, len(page.Items))
+	for _, it := range page.Items {
+		out = append(out, library.Annotation{MediaID: strconv.Itoa(it.ImageID), Kind: it.Kind, Data: it.Data, Text: it.Text})
+	}
+	return out, nil
+}
+
 // maxFileBytes bounds a sidecar file read from the bot, which keeps none
 // larger than 64 KiB.
 const maxFileBytes = 1 << 20

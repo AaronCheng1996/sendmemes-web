@@ -59,6 +59,7 @@ async function load() {
       files: a.files ?? [],
       readFile: (name) => api.albumFile(a.id, name),
       readJSON: async (name) => JSON.parse(await api.albumFile(a.id, name)),
+      annotations: async (kind) => (await api.albumAnnotations(a.id, kind)).items,
       lang: lang.value,
     }
   } catch (err) {
