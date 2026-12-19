@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -321,5 +324,127 @@ func TestAlbumFiles(t *testing.T) {
 	}
 	if w := do(s.as("bold"), "GET", "/api/albums/"+night+"/files/album.json", ""); w.Code != http.StatusOK || w.Body.String() != "{}" {
 		t.Errorf("an NSFW album's file to one who may: %d %s", w.Code, w.Body)
+	}
+
+	// A folder cannot stream its files, so their kept text stands in.
+	w = do(friend, "GET", "/api/albums/"+cats+"/files/album.json/raw", "", "Range", "bytes=0-0")
+	if w.Code != http.StatusPartialContent || w.Body.String() != "{" || w.Header().Get("ETag") == "" {
+		t.Errorf("kept text as raw: %d %q %v", w.Code, w.Body, w.Header())
+	}
+	if w := do(friend, "GET", "/api/albums/"+night+"/files/album.json/raw", ""); w.Code != http.StatusNotFound {
+		t.Errorf("an NSFW album's raw file to one who may not see it: %d", w.Code)
+	}
+}
+
+// manifest is the Cats album's album.json in site.
+const manifest = `{"display":"spread","attributes":{"spread":{"rtl":true}}}`
+
+// streamSource is the site's folder streaming its album.json, as the bot
+// streams sidecar files. A whole-file read, the cache's, waits for gate.
+type streamSource struct {
+	*likeSource
+	gate chan struct{}
+
+	mu     sync.Mutex
+	ranges []string // what each read asked for
+}
+
+func (s *streamSource) OpenFile(_ context.Context, _, name, byteRange string) (*library.Stream, error) {
+	if name != "album.json" {
+		return nil, library.ErrNotFound
+	}
+	s.mu.Lock()
+	s.ranges = append(s.ranges, byteRange)
+	s.mu.Unlock()
+	if byteRange == "" {
+		<-s.gate
+		return &library.Stream{Body: io.NopCloser(strings.NewReader(manifest)), Size: int64(len(manifest)), Status: http.StatusOK}, nil
+	}
+	var from, to int
+	if _, err := fmt.Sscanf(byteRange, "bytes=%d-%d", &from, &to); err != nil || to >= len(manifest) {
+		return nil, library.ErrRange
+	}
+	return &library.Stream{
+		Body: io.NopCloser(strings.NewReader(manifest[from : to+1])), Size: int64(to - from + 1), Status: http.StatusPartialContent,
+		ContentRange: fmt.Sprintf("bytes %d-%d/%d", from, to, len(manifest)),
+	}, nil
+}
+
+func (s *streamSource) reads() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.ranges)
+}
+
+// A sidecar file's ranges go straight to the source until the cache holds the
+// whole file, which it fetches meanwhile; then they are read from disk.
+func TestAlbumFileRawStreamsThenCaches(t *testing.T) {
+	s := site(t)
+	src := &streamSource{likeSource: s.source, gate: make(chan struct{})}
+	thumbs, err := cache.Open("thumbs", t.TempDir(), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := cache.Open("media", t.TempDir(), 20<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.server.Source, s.server.Media = src, media.New(src, thumbs, files)
+	friend := s.as("friend")
+	cats := albumID(t, friend, "", "Cats")
+	raw := "/api/albums/" + cats + "/files/album.json/raw"
+
+	if w := do(friend, "GET", raw, "", "Range", "bytes=999-"); w.Code != http.StatusRequestedRangeNotSatisfiable {
+		t.Errorf("a range past the end: %d", w.Code)
+	}
+	w := do(friend, "GET", raw, "", "Range", "bytes=2-8")
+	if w.Code != http.StatusPartialContent || w.Body.String() != manifest[2:9] ||
+		w.Header().Get("Content-Range") != fmt.Sprintf("bytes 2-8/%d", len(manifest)) {
+		t.Fatalf("streamed range: %d %q %v", w.Code, w.Body, w.Header())
+	}
+	for header, want := range map[string]string{
+		"Content-Type": "application/json; charset=utf-8", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox",
+	} {
+		if got := w.Header().Get(header); got != want {
+			t.Errorf("%s = %q, want %q", header, got, want)
+		}
+	}
+	etag := w.Header().Get("ETag")
+	if w := do(friend, "GET", raw, "", "If-None-Match", etag); w.Code != http.StatusNotModified {
+		t.Errorf("revalidating before the cache has it: %d", w.Code)
+	}
+	close(src.gate)
+	f := s.server.Store.Snapshot().Album(cats).File("album.json")
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if h, ok := s.server.Media.CachedFile(t.Context(), cats, *f); ok {
+			h.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the file never reached the cache")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	before := src.reads()
+	if whole := slices.Index(before, ""); whole < 0 || slices.Index(before[whole+1:], "") >= 0 {
+		t.Errorf("the cache should fetch the file once: %q", before)
+	}
+
+	w = do(friend, "GET", raw, "", "Range", "bytes=2-8")
+	if w.Code != http.StatusPartialContent || w.Body.String() != manifest[2:9] {
+		t.Fatalf("cached range: %d %q", w.Code, w.Body)
+	}
+	if w := do(friend, "GET", raw, "", "If-None-Match", etag); w.Code != http.StatusNotModified {
+		t.Errorf("revalidating from the cache: %d", w.Code)
+	}
+	if w := do(friend, "GET", raw, ""); w.Code != http.StatusOK || w.Body.String() != manifest {
+		t.Errorf("whole: %d %q", w.Code, w.Body)
+	}
+	if after := src.reads(); len(after) != len(before) {
+		t.Errorf("the cache should answer, yet the source was asked for %q", after[len(before):])
+	}
+	if w := do(friend, "GET", "/api/albums/"+cats+"/files/nope.bin/raw", ""); w.Code != http.StatusNotFound {
+		t.Errorf("a file the album does not have: %d", w.Code)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -80,6 +81,12 @@ type File struct {
 	Error string `json:"error,omitempty"`
 }
 
+// Version names this version of the file's content as far as the source
+// says: its size and when it last changed.
+func (f *File) Version() string {
+	return strconv.FormatInt(f.Size, 36) + "-" + strconv.FormatInt(f.UpdatedAt.UnixNano(), 36)
+}
+
 // File returns the album's sidecar file of that name, or nil.
 func (a *Album) File(name string) *File {
 	for i := range a.Files {
@@ -124,6 +131,8 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrNoThumb means the source cannot make a thumbnail of this file.
 	ErrNoThumb = errors.New("no thumbnail")
+	// ErrRange means the byte range asked for lies outside the file.
+	ErrRange = errors.New("range not satisfiable")
 )
 
 // Stream is an open file. Status and ContentRange matter only when a byte
@@ -165,6 +174,15 @@ type FileReader interface {
 	// ReadFile returns the text of the album's sidecar file of that name.
 	// ErrNotFound when there is none, or its text is not kept.
 	ReadFile(ctx context.Context, albumID, name string) ([]byte, error)
+}
+
+// FileStreamer is a Source that can stream an album's sidecar files as
+// stored, whatever their size or content.
+type FileStreamer interface {
+	// OpenFile streams the album's sidecar file of that name. byteRange is a
+	// Range header, or empty. ErrNotFound when there is no such file, and
+	// ErrRange when the range lies outside it.
+	OpenFile(ctx context.Context, albumID, name, byteRange string) (*Stream, error)
 }
 
 // Annotator is a Source that knows what annotation workers found on files.

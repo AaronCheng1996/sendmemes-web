@@ -6,7 +6,7 @@ import AppIcon from '../components/AppIcon.vue'
 import MediaGrid from '../components/MediaGrid.vue'
 import MediaViewer from '../components/MediaViewer.vue'
 import PluginMount from '../components/PluginMount.vue'
-import { api, mediaUrl, type AlbumDetail, type Media, type Progress } from '../lib/api'
+import { albumFileUrl, api, mediaUrl, type AlbumDetail, type Media, type Progress } from '../lib/api'
 import { ago, lang, t } from '../lib/i18n'
 import { pluginsReady, rendererFor, slotsFor, type AlbumContext } from '../lib/plugins'
 import { forgetProgress, markProgress, progressSent } from '../lib/progress'
@@ -59,6 +59,8 @@ async function load() {
       files: a.files ?? [],
       readFile: (name) => api.albumFile(a.id, name),
       readJSON: async (name) => JSON.parse(await api.albumFile(a.id, name)),
+      fileUrl: (name) => albumFileUrl(a.id, name),
+      readBytes: (name, offset, length) => api.albumFileBytes(a.id, name, offset, length),
       annotations: async (kind) => (await api.albumAnnotations(a.id, kind)).items,
       lang: lang.value,
     }

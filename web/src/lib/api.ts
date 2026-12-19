@@ -311,6 +311,18 @@ export const api = {
   /** The text of one of an album's sidecar files. */
   albumFile: async (id: string, name: string) =>
     (await request(`/api/albums/${encodeURIComponent(id)}/files/${encodeURIComponent(name)}`)).text(),
+  /** Bytes of one of an album's sidecar files: all of it, or length bytes
+   *  from offset (to its end without a length). */
+  albumFileBytes: async (id: string, name: string, offset = 0, length?: number): Promise<ArrayBuffer> => {
+    if (offset < 0 || (length !== undefined && length < 0)) throw new RangeError('offset and length cannot be negative')
+    if (length === 0) return new ArrayBuffer(0)
+    const ranged = offset > 0 || length !== undefined
+    const end = length === undefined ? '' : String(offset + length - 1)
+    const res = await request(albumFileUrl(id, name), ranged ? { headers: { Range: `bytes=${offset}-${end}` } } : undefined)
+    const body = await res.arrayBuffer()
+    // A server may answer a range with the whole file.
+    return ranged && res.status === 200 ? body.slice(offset, length === undefined ? undefined : offset + length) : body
+  },
   randomAlbum: (room: Room) => call<{ id: string }>(`/api/albums/random?${query({ room })}`),
   /** Pictures by the text in them. The server does the matching, so q goes as typed. */
   searchText: (room: Room, q: string, signal?: AbortSignal) => call<TextPage>(`/api/search?${query({ room, q })}`, { signal }),
@@ -342,6 +354,11 @@ export const admin = {
 }
 
 export const progressPath = (album: string) => `/api/progress/${encodeURIComponent(album)}`
+
+/** Where one of an album's sidecar files is served as stored. */
+export function albumFileUrl(albumID: string, name: string): string {
+  return `/api/albums/${encodeURIComponent(albumID)}/files/${encodeURIComponent(name)}/raw`
+}
 
 export function mediaUrl(m: Media, variant: Variant): string {
   return `/media/${m.id}/${variant}?v=${m.v}`

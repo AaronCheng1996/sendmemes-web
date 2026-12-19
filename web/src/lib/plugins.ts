@@ -28,6 +28,12 @@ export interface AlbumContext {
   readFile(name: string): Promise<string>
   /** Reads one of files by name and parses it as JSON. */
   readJSON<T = unknown>(name: string): Promise<T>
+  /** The URL of one of files as stored, whatever its size or content. It
+   *  answers Range requests, and serves as the src of an img, video or audio. */
+  fileUrl(name: string): string
+  /** Reads one of files by name as bytes: all of it, or length bytes from
+   *  offset (to its end when length is left out). */
+  readBytes(name: string, offset?: number, length?: number): Promise<ArrayBuffer>
   /** What annotation workers found on the album's files, of one kind or
    *  every kind. Each names its file by id, as in album.media. */
   annotations(kind?: string): Promise<Annotation[]>

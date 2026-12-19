@@ -135,6 +135,8 @@ interface AlbumContext {
   files: AlbumFile[]              // the album's sidecar files; see below
   readFile(name: string): Promise<string>   // one of files, as text
   readJSON(name: string): Promise<unknown>  // one of files, parsed
+  fileUrl(name: string): string             // one of files as stored; see below
+  readBytes(name: string, offset?: number, length?: number): Promise<ArrayBuffer>
   annotations(kind?: string): Promise<Annotation[]>  // what workers found; see below
   lang: 'en' | 'zh'
 }
@@ -171,7 +173,7 @@ interface AlbumFile {
   name: string                    // e.g. "album.json"
   size: number
   updated_at: string
-  has_content: boolean            // false: too large, or not text; readFile rejects
+  has_content: boolean            // false: too large, or not text; readFile rejects, readBytes still reads it
   error?: string                  // why not, or why the bot could not apply it
 }
 
@@ -267,6 +269,31 @@ kept when it is UTF-8 and at most 64 KiB; read it with `readFile` or
 a file like this rather than in attributes, which travel with every album
 card.
 
+A file too large or not text enough for its text to be kept can still be
+read as stored. `ctx.readBytes(name)` reads all of it, and
+`ctx.readBytes(name, offset, length)` reads `length` bytes from `offset` (to
+the end without `length`), so a plugin can take one entry out of a large
+archive without downloading the rest. `ctx.fileUrl(name)` is the file's own
+URL: it answers `Range` requests, and serves as the `src` of an `<img>`,
+`<video>` or `<audio>` when the file is one. Pictures and video are served as
+their type, `.json` as JSON, `.txt` as text, and anything else as
+`application/octet-stream`.
+
+The first reads of a file go to the bot a range at a time while the site
+fetches the whole file into its cache; later ones come from the cache. A bot
+too old to stream files answers not found, so `readBytes` rejects. With the
+site's own folder source, only `album.json` can be read this way.
+
+```js
+// The header of a store-only ZIP's first entry, then its data.
+const head = new DataView(await ctx.readBytes('pack.zip', 0, 30))
+const nameLength = head.getUint16(26, true)
+const extraLength = head.getUint16(28, true)
+const size = head.getUint32(18, true)
+const data = await ctx.readBytes('pack.zip', 30 + nameLength + extraLength, size)
+const url = URL.createObjectURL(new Blob([data], { type: 'image/webp' }))
+```
+
 `album.json` is also applied to its album by the bot (and by the site's own
 folder source): its `display` sets the album's display, and its `attributes`
 are merged into the album's. Anything else in it is left for plugins:
@@ -352,7 +379,9 @@ The page's content security policy applies to plugins as well:
 - Scripts, styles, fonts and `fetch` must come from this site. A plugin cannot
   load code or data from another host. Put what it needs in its folder, where
   it is served at `/plugins/<id>/…`.
-- Images can come from this site, `blob:` or `data:` URLs.
+- Images can come from this site, `blob:` or `data:` URLs; video and sound
+  from this site or `blob:` URLs, so a plugin can play what it took out of a
+  sidecar file.
 - The site's own API (`/api/…`) answers as the signed-in person. A plugin sees
   exactly what that person sees, and nothing more.
 

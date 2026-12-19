@@ -167,8 +167,7 @@ func (p *Pool) Stats() Stats {
 // Open returns a reader over the file for key, calling fetch only on a miss.
 // The caller must Close the handle.
 func (p *Pool) Open(ctx context.Context, key string, fetch Fetch) (*Handle, error) {
-	sum := sha256.Sum256([]byte(key))
-	hash := hex.EncodeToString(sum[:16])
+	hash := keyHash(key)
 
 	ahead := prefetching(ctx)
 	p.mu.Lock()
@@ -218,6 +217,42 @@ func (p *Pool) Open(ctx context.Context, key string, fetch Fetch) (*Handle, erro
 		p.release(e)
 		return nil, err
 	}
+	return p.handle(ctx, e, path, missed)
+}
+
+// OpenComplete returns a reader over the file for key only when the whole of
+// it is in the pool. While it is missing or still downloading, ok is false
+// and nothing is fetched. The caller must Close the handle.
+func (p *Pool) OpenComplete(ctx context.Context, key string) (h *Handle, ok bool) {
+	hash := keyHash(key)
+	p.mu.Lock()
+	e := p.items[hash]
+	// A download in progress holds its cancel; a failed one has been dropped.
+	if e == nil || e.path == "" || e.cancel != nil {
+		p.mu.Unlock()
+		return nil, false
+	}
+	if !prefetching(ctx) {
+		p.stats.Hits++
+	}
+	p.touch(e)
+	e.refs++
+	path := e.path
+	p.mu.Unlock()
+
+	h, err := p.handle(ctx, e, path, false)
+	return h, err == nil
+}
+
+// keyHash is what a key is filed under.
+func keyHash(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:16])
+}
+
+// handle opens a reader over e, whose reference the caller holds; it is
+// released if the file cannot be opened.
+func (p *Pool) handle(ctx context.Context, e *entry, path string, missed bool) (*Handle, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		p.release(e)

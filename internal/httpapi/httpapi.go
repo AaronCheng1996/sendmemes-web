@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,9 +48,10 @@ type Server struct {
 	appFiles sync.Map // name -> appFile
 }
 
-// contentPolicy allows nothing from anywhere else. Vue sets styles inline, and
-// pictures being shared pass through blobs.
-const contentPolicy = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; " +
+// contentPolicy allows nothing from anywhere else. Vue sets styles inline,
+// pictures being shared pass through blobs, and so may the video and sound a
+// plugin unpacks from a sidecar file.
+const contentPolicy = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; " +
 	"object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 // Handler builds the router.
@@ -80,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	user("GET /api/albums/random", s.randomAlbum)
 	user("GET /api/albums/{id}", s.album)
 	user("GET /api/albums/{id}/files/{name}", s.albumFile)
+	user("GET /api/albums/{id}/files/{name}/raw", s.albumFileRaw)
 	user("GET /api/albums/{id}/annotations", s.albumAnnotations)
 	user("GET /api/search", s.search)
 	user("GET /api/progress", s.resume)
@@ -359,6 +362,120 @@ func (s *Server) albumFile(w http.ResponseWriter, r *http.Request, u account.Use
 	h.Set("Content-Security-Policy", "sandbox")
 	h.Set("Cache-Control", "private, no-cache")
 	w.Write(body)
+}
+
+// albumFileRaw sends one of an album's sidecar files as stored, whatever its
+// size or content, honouring Range: how a plugin reads a large or binary
+// file, such as an archive a range at a time. Like albumFile it is never
+// sniffed, and sandboxed should a browser open it.
+//
+// The whole file comes from the cache once it is there. Until then each
+// request is passed to the source as it came, range included, while the
+// cache fetches the file in the background.
+func (s *Server) albumFileRaw(w http.ResponseWriter, r *http.Request, u account.User) {
+	_, a := s.findAlbum(u, r.PathValue("id"))
+	name := r.PathValue("name")
+	var f *library.File
+	if a != nil {
+		f = a.File(name)
+	}
+	if f == nil {
+		fail(w, http.StatusNotFound, "no such file")
+		return
+	}
+
+	h := w.Header()
+	h.Set("Content-Type", rawFileType(name))
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "sandbox")
+	h.Set("Cache-Control", "private, no-cache")
+	etag := strconv.Quote(f.Version())
+	h.Set("ETag", etag)
+
+	if !s.Media.StreamsFiles() {
+		s.keptFile(w, r, a, f)
+		return
+	}
+	if c, ok := s.Media.CachedFile(r.Context(), a.ID, *f); ok {
+		defer c.Close()
+		http.ServeContent(w, r, "", time.Time{}, c)
+		return
+	}
+	if r.Header.Get("Range") == "" && etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+
+	st, err := s.Media.DirectFile(r.Context(), a.ID, name, r.Header.Get("Range"))
+	switch {
+	case r.Context().Err() != nil:
+		return // the browser has moved on
+	case errors.Is(err, library.ErrRange):
+		h.Set("Content-Range", "bytes */"+strconv.FormatInt(f.Size, 10))
+		fail(w, http.StatusRequestedRangeNotSatisfiable, "range not satisfiable")
+		return
+	case errors.Is(err, library.ErrNotFound):
+		fail(w, http.StatusNotFound, "no such file")
+		return
+	case err != nil:
+		slog.Warn("cannot stream album file", "album", a.ID, "file", name, "err", err)
+		fail(w, http.StatusBadGateway, "the library could not be read")
+		return
+	}
+	defer st.Body.Close()
+	if st.Size >= 0 {
+		h.Set("Content-Length", strconv.FormatInt(st.Size, 10))
+	}
+	if st.ContentRange != "" {
+		h.Set("Content-Range", st.ContentRange)
+		h.Set("Accept-Ranges", "bytes")
+	}
+	w.WriteHeader(st.Status)
+	if r.Method != http.MethodHead {
+		io.Copy(w, st.Body)
+	}
+}
+
+// keptFile answers albumFileRaw from the file's kept text, for a source that
+// cannot stream files: all a folder source has is its album.json.
+func (s *Server) keptFile(w http.ResponseWriter, r *http.Request, a *library.Album, f *library.File) {
+	reader, ok := s.Source.(library.FileReader)
+	if !ok || !f.HasContent {
+		fail(w, http.StatusNotFound, "no such file")
+		return
+	}
+	body, err := reader.ReadFile(r.Context(), a.ID, f.Name)
+	if err != nil {
+		fail(w, http.StatusNotFound, "no such file")
+		return
+	}
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
+}
+
+// rawFileType is what a sidecar file's bytes are served as: a picture or a
+// video by its extension, JSON or text for those, and otherwise opaque bytes.
+func rawFileType(name string) string {
+	if t := media.ContentType(name); t != "application/octet-stream" {
+		return t
+	}
+	switch strings.ToLower(path.Ext(name)) {
+	case ".json":
+		return "application/json; charset=utf-8"
+	case ".txt":
+		return "text/plain; charset=utf-8"
+	}
+	return "application/octet-stream"
+}
+
+// etagMatches reports whether an If-None-Match header names etag.
+func etagMatches(header, etag string) bool {
+	for _, tag := range strings.Split(header, ",") {
+		tag = strings.TrimPrefix(strings.TrimSpace(tag), "W/")
+		if tag == "*" || tag == etag {
+			return true
+		}
+	}
+	return false
 }
 
 // albumAnnotations lists what annotation workers found on an album's files,

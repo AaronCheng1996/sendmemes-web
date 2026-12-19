@@ -45,6 +45,7 @@ type Service struct {
 	resize chan struct{} // limits concurrent resizes
 
 	noThumb sync.Map // cache key -> time.Time to try again
+	filling sync.Map // cache key -> struct{}, for sidecar files fetched in the background
 }
 
 // New creates a service over the two pools.
@@ -97,6 +98,70 @@ func (s *Service) Warm(ctx context.Context, m library.Media, variant string) (fe
 // Direct streams a file from the source, around the cache.
 func (s *Service) Direct(ctx context.Context, m library.Media, byteRange string) (*library.Stream, error) {
 	return s.src.Open(ctx, m, library.Original, byteRange)
+}
+
+// fileFillTimeout bounds a sidecar file's background download into the cache.
+const fileFillTimeout = 30 * time.Minute
+
+// StreamsFiles reports whether the source can stream sidecar files as stored.
+func (s *Service) StreamsFiles() bool {
+	_, ok := s.src.(library.FileStreamer)
+	return ok
+}
+
+// CachedFile returns one of an album's sidecar files from the cache, when the
+// whole of it is there. Otherwise ok is false: a download into the cache
+// starts in the background, if the file fits, and the caller streams this
+// request with DirectFile. Later requests are read from disk.
+//
+// Waiting for the cache, as media does, would suit a file read from its
+// start. A sidecar file may be an archive read a range at a time, and one
+// range near its end would wait for everything before it to download.
+func (s *Service) CachedFile(ctx context.Context, albumID string, f library.File) (h *cache.Handle, ok bool) {
+	streamer, can := s.src.(library.FileStreamer)
+	if !can {
+		return nil, false
+	}
+	key := strings.Join([]string{s.src.Name(), "file", albumID, f.Name, f.Version()}, "|")
+	if h, ok := s.files.OpenComplete(ctx, key); ok {
+		return h, true
+	}
+	if f.Size > s.files.Stats().Cap/2 {
+		return nil, false // never fits; the pool would refuse it after fetching
+	}
+	if _, busy := s.filling.LoadOrStore(key, struct{}{}); busy {
+		return nil, false
+	}
+	go func() {
+		defer s.filling.Delete(key)
+		bg, cancel := context.WithTimeout(cache.Prefetch(context.Background()), fileFillTimeout)
+		defer cancel()
+		h, err := s.files.Open(bg, key, func(ctx context.Context) (io.ReadCloser, int64, error) {
+			st, err := streamer.OpenFile(ctx, albumID, f.Name, "")
+			if err != nil {
+				return nil, 0, err
+			}
+			return st.Body, st.Size, nil
+		})
+		if err != nil {
+			slog.Debug("cannot cache album file", "album", albumID, "file", f.Name, "err", err)
+			return
+		}
+		defer h.Close()
+		// Holding the handle keeps the download going with nobody reading it.
+		_ = h.Wait(bg)
+	}()
+	return nil, false
+}
+
+// DirectFile streams one of an album's sidecar files from the source,
+// forwarding byteRange.
+func (s *Service) DirectFile(ctx context.Context, albumID, name, byteRange string) (*library.Stream, error) {
+	streamer, ok := s.src.(library.FileStreamer)
+	if !ok {
+		return nil, library.ErrNotFound
+	}
+	return streamer.OpenFile(ctx, albumID, name, byteRange)
 }
 
 func (s *Service) openOriginal(ctx context.Context, m library.Media) (*cache.Handle, error) {

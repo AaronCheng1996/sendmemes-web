@@ -370,3 +370,44 @@ func TestWaitReportsAFailedDownload(t *testing.T) {
 		t.Errorf("wait with a cancelled context: %v", err)
 	}
 }
+
+// OpenComplete opens only a file the pool holds whole: not one it lacks, and
+// not one still downloading. It never fetches.
+func TestOpenCompleteWaitsForTheWholeFile(t *testing.T) {
+	p := newPool(t, t.TempDir(), 1000)
+	if _, ok := p.OpenComplete(t.Context(), "f"); ok {
+		t.Fatal("a file the pool never saw")
+	}
+
+	pr, pw := io.Pipe()
+	h, err := p.Open(t.Context(), "f", func(context.Context) (io.ReadCloser, int64, error) { return pr, 10, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	pw.Write([]byte("01234"))
+	if _, ok := p.OpenComplete(t.Context(), "f"); ok {
+		t.Fatal("a file half downloaded")
+	}
+
+	pw.Write([]byte("56789"))
+	pw.Close()
+	if err := h.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	settle(t, idle(p))
+	c, ok := p.OpenComplete(t.Context(), "f")
+	if !ok {
+		t.Fatal("a file downloaded whole")
+	}
+	defer c.Close()
+	if _, err := c.Seek(6, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	if rest, err := io.ReadAll(c); err != nil || string(rest) != "6789" {
+		t.Fatalf("read %q, %v", rest, err)
+	}
+	if hits := p.Stats().Hits; hits != 1 {
+		t.Errorf("hits = %d, want 1", hits)
+	}
+}

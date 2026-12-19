@@ -91,6 +91,8 @@ func (f *fakeBot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"items":[{"image_id":10,"kind":"tags","data":{"tags":["cat"]},"text":"cat"}]}`)
 	case "GET /v1/viewer/albums/1/files/Ch1 - notes.txt":
 		io.WriteString(w, "notes")
+	case "GET /v1/viewer/albums/1/files/cg.data.cgz/raw":
+		http.ServeContent(w, r, "", time.Time{}, strings.NewReader("0123456789"))
 	case "POST /v1/viewer/albums/1/like":
 		f.likes++
 		w.WriteHeader(http.StatusNoContent)
@@ -279,6 +281,27 @@ func TestAlbumFiles(t *testing.T) {
 		t.Fatalf("ReadFile = %q, %v", body, err)
 	}
 	if _, err := src.ReadFile(t.Context(), "1", "other.txt"); !errors.Is(err, library.ErrNotFound) {
+		t.Fatalf("a file the bot does not have: %v", err)
+	}
+}
+
+// A sidecar file streams from the bot as stored, the range passed on, and a
+// range outside the file is told apart from a file that is not there.
+func TestOpenFile(t *testing.T) {
+	_, src, _ := setup(t)
+	st, err := src.OpenFile(t.Context(), "1", "cg.data.cgz", "bytes=2-4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(st.Body)
+	st.Body.Close()
+	if err != nil || string(body) != "234" || st.Status != http.StatusPartialContent || st.ContentRange != "bytes 2-4/10" || st.Size != 3 {
+		t.Fatalf("ranged: %q %v, %+v", body, err, st)
+	}
+	if _, err := src.OpenFile(t.Context(), "1", "cg.data.cgz", "bytes=99-"); !errors.Is(err, library.ErrRange) {
+		t.Fatalf("a range past the end: %v", err)
+	}
+	if _, err := src.OpenFile(t.Context(), "1", "other.bin", ""); !errors.Is(err, library.ErrNotFound) {
 		t.Fatalf("a file the bot does not have: %v", err)
 	}
 }

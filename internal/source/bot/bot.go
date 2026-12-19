@@ -209,6 +209,20 @@ func (s *Source) ReadFile(ctx context.Context, albumID, name string) ([]byte, er
 	return body, nil
 }
 
+// OpenFile streams one of an album's sidecar files from the bot, as stored,
+// forwarding byteRange. A bot too old to stream them answers not found.
+func (s *Source) OpenFile(ctx context.Context, albumID, name, byteRange string) (*library.Stream, error) {
+	resp, err := s.do(ctx, http.MethodGet,
+		"/v1/viewer/albums/"+url.PathEscape(albumID)+"/files/"+url.PathEscape(name)+"/raw", byteRange)
+	if err != nil {
+		return nil, err
+	}
+	return &library.Stream{
+		Body: resp.Body, Size: resp.ContentLength, ContentType: resp.Header.Get("Content-Type"),
+		Status: resp.StatusCode, ContentRange: resp.Header.Get("Content-Range"),
+	}, nil
+}
+
 // Open streams a file through the bot.
 func (s *Source) Open(ctx context.Context, m library.Media, v library.Variant, byteRange string) (*library.Stream, error) {
 	st, err := s.open(ctx, m, v, byteRange, false)
@@ -338,6 +352,8 @@ func (s *Source) do(ctx context.Context, method, path, byteRange string) (*http.
 	switch resp.StatusCode {
 	case http.StatusNotFound:
 		return nil, fmt.Errorf("bot %s: %w", route, library.ErrNotFound)
+	case http.StatusRequestedRangeNotSatisfiable:
+		return nil, fmt.Errorf("bot %s: %w", route, library.ErrRange)
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return nil, fmt.Errorf("bot %s: %w (%d; check BOT_VIEWER_KEY)", route, errForbidden, resp.StatusCode)
 	default:
